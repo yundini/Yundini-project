@@ -13,6 +13,13 @@ function keywordSection(post) {
   const lines = [];
   if (autocomplete.length) lines.push(`네이버 자동완성 검색어: ${autocomplete.join(', ')}`);
   if (related.length) lines.push(`네이버 연관검색어: ${related.join(', ')}`);
+  const volumes = (post.keywords?.volumes || []).filter((v) => v.total != null);
+  if (volumes.length) {
+    const rows = [...volumes].sort((a, b) => b.total - a.total).slice(0, 25)
+      .map((v) => `- ${v.keyword}: 월 ${v.total}회 (모바일 ${v.mobile}${v.competition ? `, 경쟁 ${v.competition}` : ''})`);
+    lines.push(`네이버 월간 검색량 (검색광고 API 실측):\n${rows.join('\n')}\n` +
+      '→ 검색량이 너무 적은(월 100회 미만) 말은 메인 키워드로 피하고, 경쟁이 "높음"인 아주 큰 키워드보다는 검색량이 적당하면서 구체적인 키워드를 메인으로 골라줘.');
+  }
   if (blogTitles.length) lines.push(`검색 상위 블로그 글 제목:\n${blogTitles.join('\n')}`);
   return lines.length
     ? lines.join('\n')

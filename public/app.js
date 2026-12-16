@@ -71,11 +71,13 @@ async function refreshStatus() {
       <button class="chip ${setupClass}" id="setupChip" title="${esc(s.setup.message)}"><span class="dot"></span>${s.setup.status === 'ready' ? `브라우저 준비됨${s.setup.browser && s.setup.browser !== 'Chromium' ? ` (${esc(s.setup.browser)})` : ''}` : s.setup.status === 'error' ? '브라우저 준비 실패 (탭해서 자세히)' : esc(s.setup.message)}</button>
       <button class="chip ${naverClass}" id="naverChip"><span class="dot"></span>${naverText}</button>
       <button class="chip" id="aiChip"><span class="dot"></span>AI 연결 테스트</button>
+      <button class="chip" id="settingsChip">⚙️ 설정</button>
       ${updateChipHtml()}`;
     document.getElementById('setupChip').onclick = () => onSetupChip(s.setup);
     document.getElementById('naverChip').onclick = onNaverChip;
     document.getElementById('aiChip').onclick = onAiChip;
     document.getElementById('updateChip').onclick = onUpdateChip;
+    document.getElementById('settingsChip').onclick = openSettings;
     return s;
   } catch {
     return null;
@@ -253,6 +255,145 @@ document.getElementById('loginFinish').onclick = async () => {
 $dialog.querySelector('[data-close]').onclick = () => $dialog.close();
 $dialog.addEventListener('close', () => clearTimeout(screenTimer));
 
+// ---------------- 설정 (검색광고 API 키) ----------------
+const $settings = document.getElementById('settingsDialog');
+const $settingsMsg = document.getElementById('settingsMsg');
+let searchAdReady = null;
+
+async function loadSettings() {
+  const s = await api('/api/settings');
+  searchAdReady = s.searchAd.ready;
+  return s;
+}
+
+function fillSettings(s) {
+  const sa = s.searchAd;
+  document.getElementById('settingsState').innerHTML = sa.ready
+    ? '✅ 키가 저장되어 있어요.'
+    : '⚠️ 아직 키가 없어요.';
+  document.getElementById('saCustomer').value = sa.customerId;
+  document.getElementById('saLicense').value = '';
+  document.getElementById('saSecret').value = '';
+  document.getElementById('saLicense').placeholder = sa.accessLicense ? `저장됨 ${sa.accessLicense} (바꿀 때만 입력)` : '0100000000...';
+  document.getElementById('saSecret').placeholder = sa.secretKey ? `저장됨 ${sa.secretKey} (바꿀 때만 입력)` : 'AQAAAA...';
+}
+
+async function openSettings() {
+  $settingsMsg.textContent = '';
+  $settings.showModal();
+  try {
+    fillSettings(await loadSettings());
+  } catch (err) {
+    $settingsMsg.textContent = err.message;
+  }
+}
+
+async function saveSettingsForm() {
+  const s = await api('/api/settings/searchad', {
+    method: 'PUT',
+    body: {
+      customerId: document.getElementById('saCustomer').value,
+      accessLicense: document.getElementById('saLicense').value,
+      secretKey: document.getElementById('saSecret').value,
+    },
+  });
+  searchAdReady = s.searchAd.ready;
+  fillSettings(s);
+  return s;
+}
+
+document.getElementById('settingsForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const s = await saveSettingsForm();
+    $settingsMsg.textContent = s.searchAd.ready ? '저장했어요. "연결 테스트"로 키가 맞는지 확인해 보세요.' : '저장했어요. 세 칸을 모두 채워야 검색량을 볼 수 있어요.';
+  } catch (err) {
+    $settingsMsg.textContent = err.message;
+  }
+};
+
+document.getElementById('saTest').onclick = async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  $settingsMsg.textContent = '확인 중...';
+  try {
+    await saveSettingsForm(); // 입력한 값이 있으면 먼저 저장
+    const r = await api('/api/settings/searchad/test', { method: 'POST' });
+    $settingsMsg.textContent = `✅ 연결 성공! 예: "블로그" 월간 검색량 ${fmtCount(r.sample.total)}회`;
+  } catch (err) {
+    $settingsMsg.textContent = `❌ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+document.getElementById('saClear').onclick = async () => {
+  if (!confirm('저장한 검색광고 API 키를 지울까요?')) return;
+  const s = await api('/api/settings/searchad', { method: 'DELETE' }).catch((err) => alert(err.message));
+  if (s) {
+    searchAdReady = false;
+    fillSettings(s);
+    $settingsMsg.textContent = '키를 지웠어요.';
+  }
+};
+
+$settings.querySelector('[data-close]').onclick = () => $settings.close();
+
+// ---------------- 키워드 검색량 ----------------
+const fmtCount = (n) => (n == null ? '-' : n < 10 ? '10 미만' : n.toLocaleString('ko-KR'));
+const fmtCell = (n, label) => (label && label.includes('<') ? '10 미만' : fmtCount(n));
+
+function volumeTable(rows, { title = '' } = {}) {
+  if (!rows.length) return '';
+  return `
+    ${title ? `<p class="vol-title">${title}</p>` : ''}
+    <div class="vol-wrap"><table class="vol">
+      <thead><tr><th>키워드</th><th>월간 합계</th><th>모바일</th><th>PC</th><th>경쟁</th></tr></thead>
+      <tbody>${rows.map((r) => r.notFound
+        ? `<tr><td>${esc(r.keyword)}</td><td colspan="4" class="hint">검색량 정보 없음 (너무 적거나 등록되지 않은 말)</td></tr>`
+        : `<tr><td>${esc(r.keyword)}</td><td><b>${fmtCount(r.total)}</b></td><td>${fmtCell(r.mobile, r.mobileLabel)}</td><td>${fmtCell(r.pc, r.pcLabel)}</td>
+            <td>${r.competition ? `<span class="comp ${r.competitionLevel}">${esc(r.competition)}</span>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>`;
+}
+
+function volumeResultHtml({ results, related }) {
+  return volumeTable(results, { title: '입력한 키워드' }) + volumeTable(related, { title: '함께 검색되는 키워드 (검색량 많은 순)' });
+}
+
+const noKeyHtml = () => `<p class="hint">검색량을 보려면 위쪽 <b>⚙️ 설정</b>에서 네이버 검색광고 API 키를 먼저 넣어 주세요.</p>`;
+
+async function lookupVolumes(keywords, $out, btn) {
+  if (!searchAdReady) {
+    await loadSettings().catch(() => {});
+    if (!searchAdReady) {
+      $out.innerHTML = noKeyHtml();
+      return openSettings();
+    }
+  }
+  const label = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '조회 중...';
+  }
+  try {
+    $out.innerHTML = volumeResultHtml(await api('/api/keywords/volume', { method: 'POST', body: { keywords } }));
+  } catch (err) {
+    $out.innerHTML = `<p class="error">${esc(err.message)}</p>`;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
+}
+
+// 글감 수집 때 같이 조회해 둔 검색량을 키워드로 찾는다 (띄어쓰기·대소문자 무시)
+function savedVolume(post, keyword) {
+  const key = String(keyword || '').replace(/\s+/g, '').toUpperCase();
+  return (post.keywords?.volumes || []).find((v) => String(v.keyword).replace(/\s+/g, '').toUpperCase() === key);
+}
+const volBadge = (v) => (v && v.total != null ? ` <span class="vol-badge">월 ${fmtCount(v.total)}</span>` : '');
+
 // ---------------- 작업 폴링 ----------------
 async function watchJob(jobId, $log) {
   for (;;) {
@@ -287,6 +428,15 @@ async function renderHome() {
       <p id="newMsg" class="error"></p>
     </form>
     <div class="card">
+      <h2>🔎 키워드 월간 검색량</h2>
+      <p class="hint">네이버에서 한 달 동안 몇 번 검색됐는지 보여줘요 (네이버 검색광고 API). 쉼표나 줄바꿈으로 여러 개 넣을 수 있어요.</p>
+      <form class="row" id="volForm" style="margin-top:0">
+        <input type="text" id="volInput" placeholder="예: 고양이 간식, 동결건조 간식, 캣닢" />
+        <button class="primary" id="volBtn">조회</button>
+      </form>
+      <div id="volOut"></div>
+    </div>
+    <div class="card">
       <h2>내 글</h2>
       <div class="list">
         ${posts.length ? posts.map((p) => `
@@ -297,6 +447,13 @@ async function renderHome() {
           </a>`).join('') : '<p class="hint">아직 만든 글이 없어요.</p>'}
       </div>
     </div>`;
+
+  document.getElementById('volForm').onsubmit = (e) => {
+    e.preventDefault();
+    const keywords = document.getElementById('volInput').value.split(/[,\n]+/).map((k) => k.trim()).filter(Boolean);
+    if (!keywords.length) return;
+    lookupVolumes(keywords, document.getElementById('volOut'), document.getElementById('volBtn'));
+  };
 
   const $files = document.getElementById('files');
   const $picked = document.getElementById('picked');
@@ -410,6 +567,7 @@ function renderSeo(post) {
       <h3>🔎 검색 키워드 점검</h3>
       ${seo.mainKeyword ? `<p><b>메인 키워드</b> <span class="kw main">${esc(seo.mainKeyword)}</span></p>` : '<p class="hint">메인 키워드 정보가 없어요. "다시 쓰기"를 하면 함께 만들어져요.</p>'}
       ${seo.subKeywords?.length ? `<p><b>세부 키워드</b> ${seo.subKeywords.map((k) => `<span class="kw">${esc(k)}</span>`).join(' ')}</p>` : ''}
+      ${seo.mainKeyword ? `<div class="row" style="margin-top:6px"><span class="spacer"></span><button class="ghost" id="seoVolBtn">📊 키워드 검색량 보기</button></div><div id="seoVolOut"></div>` : ''}
       ${checks.length ? `<ul class="checks">${checks.map(([ok, msg]) => `<li>${ok ? '✅' : '⚠️'} ${esc(msg)}</li>`).join('')}</ul>` : ''}
       ${seo.tip ? `<p class="hint">💡 ${esc(seo.tip)}</p>` : ''}
       ${tagLine ? `
@@ -481,6 +639,7 @@ async function renderPost(id, jobFromUrl) {
       <details><summary>수집한 자료 ${post.sources.length}개</summary>
         ${post.keywords && [...(post.keywords.autocomplete || []), ...(post.keywords.related || [])].length ? `
         <p class="hint">🔎 사람들이 검색하는 말: ${[...(post.keywords.autocomplete || []), ...(post.keywords.related || [])].map(esc).join(', ')}</p>` : ''}
+        ${post.keywords?.volumes?.length ? volumeTable([...post.keywords.volumes].sort((a, b) => b.total - a.total).slice(0, 20), { title: '📊 월간 검색량 (글감 찾을 때 조회)' }) : ''}
         <ul class="sources">${post.sources.map((s) => `<li>[${s.type === 'news' ? '뉴스' : '블로그'}] <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a></li>`).join('')}</ul>
       </details>
     </div>` : ''}
@@ -490,7 +649,7 @@ async function renderPost(id, jobFromUrl) {
       ${post.topics.length ? post.topics.map((t, i) => `
         <button class="topic" data-topic="${i}">
           <strong>${post.topic?.title === t.title ? '✅ ' : ''}${esc(t.title)}</strong>
-          ${t.keyword ? `<span>🔎 <b>${esc(t.keyword)}</b>${t.subKeywords?.length ? ` · ${t.subKeywords.map(esc).join(' · ')}` : ''}</span>` : ''}
+          ${t.keyword ? `<span>🔎 <b>${esc(t.keyword)}</b>${volBadge(savedVolume(post, t.keyword))}${t.subKeywords?.length ? ` · ${t.subKeywords.map((k) => esc(k) + volBadge(savedVolume(post, k))).join(' · ')}` : ''}</span>` : ''}
           <span>${esc(t.angle)}</span><span>💡 ${esc(t.why || '')}</span>
         </button>`).join('') : `<p class="hint">아직 글감이 없어요.</p>`}
       <div class="row"><input type="text" id="customTopic" placeholder="직접 글감 입력하기" /><button id="customBtn">이걸로 쓰기</button></div>
@@ -601,6 +760,14 @@ async function renderPost(id, jobFromUrl) {
     if (!feedback) return alert('어떻게 고칠지 적어 주세요.');
     runJob(api(`/api/posts/${id}/write`, { method: 'POST', body: { feedback } }));
   };
+
+  const $seoVol = document.getElementById('seoVolBtn');
+  if ($seoVol) {
+    $seoVol.onclick = () => {
+      const seo = post.article.seo || {};
+      lookupVolumes([seo.mainKeyword, ...(seo.subKeywords || [])], document.getElementById('seoVolOut'), $seoVol);
+    };
+  }
 
   const $copy = document.getElementById('copyTags');
   if ($copy) {

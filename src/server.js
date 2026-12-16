@@ -15,6 +15,8 @@ import { collectSources } from './research.js';
 import { suggestTopics, writeArticle } from './writer.js';
 import { publishToNaver } from './publisher.js';
 import { applyImageEdits, editsFromReview } from './imageEdit.js';
+import * as settings from './settings.js';
+import { keywordVolumes } from './searchad.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -87,6 +89,24 @@ app.post('/api/update', wrap(async (req, res) => {
 app.post('/api/claude/check', wrap(async (req, res) => {
   const reply = await runClaude('연결 확인이야. "연결 완료" 라고만 답해.');
   res.json({ ok: true, reply: reply.trim() });
+}));
+
+// ---- 설정 (API 키는 data/settings.json에만 저장, 비밀키는 화면에 다시 보내지 않음) ----
+app.get('/api/settings', (req, res) => res.json(settings.publicSettings()));
+app.put('/api/settings/searchad', wrap(async (req, res) => res.json(settings.updateSearchAd(req.body))));
+app.delete('/api/settings/searchad', wrap(async (req, res) => res.json(settings.clearSearchAd())));
+app.post('/api/settings/searchad/test', wrap(async (req, res) => {
+  const { results } = await keywordVolumes(['블로그']);
+  res.json({ ok: true, sample: results[0] });
+}));
+
+// ---- 키워드 월간 검색량 (네이버 검색광고 API) ----
+app.post('/api/keywords/volume', wrap(async (req, res) => {
+  const list = Array.isArray(req.body?.keywords)
+    ? req.body.keywords
+    : String(req.body?.keywords || '').split(/[,\n]+/);
+  if (list.length > 30) throw new Error('키워드는 한 번에 30개까지 조회할 수 있어요.');
+  res.json(await keywordVolumes(list));
 }));
 
 // ---- 네이버 로그인 ----
@@ -229,6 +249,17 @@ app.post('/api/posts/:id/research', wrap(async (req, res) => {
   const post = requirePost(req.params.id);
   const job = startPostJob(post, 'research', async (log) => {
     const { sources, keywords } = await collectSources(post.interest, log);
+    if (settings.searchAdReady()) {
+      try {
+        log('검색광고 API로 키워드 월간 검색량 조회 중...');
+        const words = [post.interest, ...keywords.autocomplete, ...keywords.related].slice(0, 20);
+        const { results, related } = await keywordVolumes(words, { relatedLimit: 15 });
+        keywords.volumes = [...results.filter((r) => !r.notFound), ...related];
+        log(`검색량 조회 완료: ${keywords.volumes.slice(0, 3).map((v) => `${v.keyword} ${v.total.toLocaleString()}`).join(', ')}`);
+      } catch (err) {
+        log(`검색량 조회는 건너뛰었어요: ${err.message}`);
+      }
+    }
     store.updatePost(post.id, { sources, keywords });
     if (!sources.length && !post.memo) {
       throw new Error('관련 자료를 찾지 못했어요. 관심분야를 "청담 다이어트"처럼 짧은 검색어로 바꾸거나, 메모에 경험을 적어 주세요.');

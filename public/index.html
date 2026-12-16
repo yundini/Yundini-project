@@ -35,6 +35,32 @@
     <p id="loginMsg" class="hint"></p>
   </dialog>
 
+  <dialog id="settingsDialog">
+    <div class="dialog-head">
+      <strong>⚙️ 설정 · 네이버 검색광고 API</strong>
+      <button class="ghost" data-close>닫기</button>
+    </div>
+    <p class="hint">키워드 월간 검색량을 보려면 네이버 검색광고 API 키가 필요해요.<br>
+      <a href="https://searchad.naver.com" target="_blank" rel="noopener">searchad.naver.com</a> 로그인 → 위쪽 <b>도구 → API 사용 관리</b> → <b>네이버 검색광고 API 서비스 신청</b> 후 나오는 세 값을 넣어 주세요. (무료)</p>
+    <p class="hint" id="settingsState"></p>
+    <form id="settingsForm">
+      <label for="saCustomer">CUSTOMER_ID (숫자)</label>
+      <input type="text" id="saCustomer" inputmode="numeric" autocomplete="off" />
+      <label for="saLicense">액세스라이선스 (API KEY)</label>
+      <input type="password" id="saLicense" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <label for="saSecret">비밀키 (SECRET KEY)</label>
+      <input type="password" id="saSecret" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <p class="hint">키는 Mac의 앱 폴더(<code>data/settings.json</code>)에만 저장되고 GitHub에는 올라가지 않아요. 저장한 키는 가려서 보여 주고, 바꿀 칸만 새로 입력하면 돼요.</p>
+      <div class="row wrap">
+        <button type="button" class="ghost danger" id="saClear">키 지우기</button>
+        <span class="spacer"></span>
+        <button type="button" id="saTest">연결 테스트</button>
+        <button class="primary">저장</button>
+      </div>
+    </form>
+    <p id="settingsMsg" class="hint"></p>
+  </dialog>
+
   <script src="/app.js" type="module"></script>
 </body>
 </html>
