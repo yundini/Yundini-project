@@ -27,7 +27,7 @@ export function blockToHtml(block) {
     case 'list':
       return (block.items || []).map((it) => line(`✔ ${inline(it)}`)).join('') + blank;
     case 'info': // 장소 글 맨 끝의 기본 정보 (주소·영업시간·주차·인스타)
-      return `${blank}${line(esc(block.title || '📌 기본 정보'), { size: 19, color: GREEN, bold: true })}${blank}`
+      return `${blank}${line(esc(block.title || '📌 기본 정보'), { size: 19, color: BLACK, bold: true })}${blank}`
         + (block.items || []).map((it) => line(esc(it))).join('') + blank;
     case 'divider':
       return `${line('· · ·', { align: 'center', color: '#bbbbbb' })}${blank}`;
