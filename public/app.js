@@ -522,6 +522,7 @@ function renderPreview(post) {
       case 'paragraph': return `<p>${String(b.text || '').split('\n').map(inline).join('<br>')}</p>`;
       case 'quote': return `<blockquote>“ ${inline(b.text)} ”</blockquote>`;
       case 'list': return `<ul>${(b.items || []).map((i) => `<li>${inline(i)}</li>`).join('')}</ul>`;
+      case 'info': return `<div class="gap" style="height:${4 * 1.6}em"></div><div class="place-info"><h3>${esc(b.title)}</h3>${(b.items || []).map((i) => `<p>${esc(i)}</p>`).join('')}</div>`;
       case 'divider': return '<hr>';
       case 'media': {
         const m = byId[b.mediaId];
@@ -581,10 +582,10 @@ function renderEditor(post) {
   const a = post.article;
   const blocks = a.blocks.map((b, i) => {
     if (b.type === 'divider') return '';
-    const kind = { heading: '소제목', paragraph: '문단', quote: '인용구', list: '목록 (줄마다 한 항목)', media: '사진/동영상 설명' }[b.type] || b.type;
-    const value = b.type === 'list' ? (b.items || []).join('\n') : b.type === 'media' ? b.caption || '' : b.text;
+    const kind = { heading: '소제목', paragraph: '문단', quote: '인용구', list: '목록 (줄마다 한 항목)', info: '기본 정보 (줄마다 한 항목)', media: '사진/동영상 설명' }[b.type] || b.type;
+    const value = b.type === 'list' || b.type === 'info' ? (b.items || []).join('\n') : b.type === 'media' ? b.caption || '' : b.text;
     return `<div class="edit-block"><div class="kind">${kind}${b.type === 'media' ? ` (${esc(b.mediaId)})` : ''}</div>
-      <textarea data-block="${i}" rows="${b.type === 'paragraph' ? 4 : 2}">${esc(value)}</textarea></div>`;
+      <textarea data-block="${i}" rows="${b.type === 'paragraph' || b.type === 'info' ? 4 : 2}">${esc(value)}</textarea></div>`;
   }).join('');
   return `
     <label>제목</label><input type="text" id="editTitle" value="${esc(a.title)}" />
@@ -796,11 +797,11 @@ async function renderPost(id, jobFromUrl) {
       article.tags = document.getElementById('editTags').value.split(',').map((t) => t.trim().replace(/^#/, '')).filter(Boolean);
       area.querySelectorAll('[data-block]').forEach((ta) => {
         const b = article.blocks[Number(ta.dataset.block)];
-        if (b.type === 'list') b.items = ta.value.split('\n').map((s) => s.trim()).filter(Boolean);
+        if (b.type === 'list' || b.type === 'info') b.items = ta.value.split('\n').map((s) => s.trim()).filter(Boolean);
         else if (b.type === 'media') b.caption = ta.value.trim();
         else b.text = ta.value.trim();
       });
-      article.blocks = article.blocks.filter((b) => b.type === 'media' || b.type === 'divider' || (b.type === 'list' ? b.items.length : b.text));
+      article.blocks = article.blocks.filter((b) => b.type === 'media' || b.type === 'divider' || (b.type === 'list' || b.type === 'info' ? b.items.length : b.text));
       await api(`/api/posts/${id}`, { method: 'PATCH', body: { article } }).catch((e) => alert(e.message));
       renderPost(id);
     };

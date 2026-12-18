@@ -12,7 +12,7 @@ import { startJob, getJob, runningJobFor, anyJobRunning } from './jobs.js';
 import { checkUpdate, applyUpdate, RESTART_CODE } from './update.js';
 import * as browser from './browser.js';
 import { collectSources } from './research.js';
-import { suggestTopics, writeArticle } from './writer.js';
+import { suggestTopics, writeArticle, findPlaceInfo } from './writer.js';
 import { publishToNaver } from './publisher.js';
 import { applyImageEdits, editsFromReview } from './imageEdit.js';
 import * as settings from './settings.js';
@@ -285,6 +285,18 @@ app.post('/api/posts/:id/write', wrap(async (req, res) => {
   store.updatePost(post.id, { topic });
 
   const job = startPostJob(post, 'write', async (log) => {
+    if (!store.getPost(post.id).placeInfo) {
+      log('장소 글이면 영업시간·주차·주소·인스타그램을 찾는 중...');
+      try {
+        const placeInfo = await findPlaceInfo(store.getPost(post.id));
+        store.updatePost(post.id, { placeInfo });
+        log(placeInfo.isPlace
+          ? `장소 정보 찾음: ${placeInfo.name || '(이름 확인 필요)'} — 빈칸은 "(확인 필요)"로 들어가요`
+          : '장소 리뷰가 아니라서 기본 정보는 넣지 않아요');
+      } catch (err) {
+        log(`장소 정보를 찾지 못했어요(건너뜀): ${err.message}`);
+      }
+    }
     log(feedback ? 'AI가 수정 요청을 반영해 다시 쓰는 중...' : 'AI가 사진을 검토하고 글을 쓰는 중... (1~3분)');
     const article = await writeArticle(store.getPost(post.id), { feedback });
     store.updatePost(post.id, { article, status: 'written' });

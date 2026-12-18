@@ -26,6 +26,9 @@ export function blockToHtml(block) {
       return `${line(`“ ${inline(block.text)} ”`, { align: 'center', size: 19, color: GREEN, bold: true })}${blank}`;
     case 'list':
       return (block.items || []).map((it) => line(`✔ ${inline(it)}`)).join('') + blank;
+    case 'info': // 장소 글 맨 끝의 기본 정보 (주소·영업시간·주차·인스타)
+      return `${blank}${line(esc(block.title || '📌 기본 정보'), { size: 19, color: GREEN, bold: true })}${blank}`
+        + (block.items || []).map((it) => line(esc(it))).join('') + blank;
     case 'divider':
       return `${line('· · ·', { align: 'center', color: '#bbbbbb' })}${blank}`;
     case 'tags':
@@ -41,6 +44,7 @@ export function blockToText(block) {
   if (block.type === 'list') return (block.items || []).map((i) => `✔ ${i}`).join('\n') + '\n\n';
   if (block.type === 'divider') return '· · ·\n\n';
   if (block.type === 'gap') return '\n'.repeat(block.lines || GROUP_GAP);
+  if (block.type === 'info') return `${block.title || ''}\n${(block.items || []).join('\n')}\n\n`;
   return String(block.text ?? '').replace(/\*\*(.+?)\*\*/g, '$1') + '\n\n';
 }
 
@@ -77,7 +81,11 @@ export function toSegments(blocks, media, tags = []) {
       segments.push({ kind: m.kind, media: m });
       if (block.caption) text.push({ type: 'caption', text: block.caption });
     } else {
-      if (block.type === 'heading') gapBefore(block);
+      if (block.type === 'info') {
+        // 기본 정보는 항상 본문과 확실히 떨어지게 빈 줄을 넣는다
+        text.push({ type: 'gap', lines: GROUP_GAP - 2 });
+        afterMedia = textAfterMedia = false;
+      } else if (block.type === 'heading') gapBefore(block);
       else if (afterMedia) textAfterMedia = true;
       text.push(block);
     }

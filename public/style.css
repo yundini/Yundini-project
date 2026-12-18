@@ -164,3 +164,4 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .comp.low { color: var(--accent); }
 .vol-badge { display: inline !important; font-size: 12px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
 dialog code { font-size: 13px; }
+.preview .place-info p { margin: 0 0 6px; }

@@ -94,6 +94,59 @@ ${lines.join('\n')}
 동영상은 블로그 주인이 올린 것이므로 제외하지 말고 적절한 위치에 배치해.`;
 }
 
+// 장소(카페·식당·전시 등) 리뷰면 웹 검색으로 주소·영업시간·주차·인스타그램을 찾는다.
+// 장소 글이 아니면 { isPlace: false }.
+export async function findPlaceInfo(post) {
+  const topic = post.topic || {};
+  const prompt = `너는 네이버 블로그 리뷰 글의 사실 확인 담당이야.
+아래 글이 특정 장소(카페, 식당, 술집, 빵집, 전시장, 팝업스토어, 매장, 병원·피부과, 숙소, 체험 공간 등)를 리뷰하는 글인지 먼저 판단해.
+온라인으로 산 제품 리뷰처럼 장소와 상관없으면 {"isPlace":false} 만 답해.
+
+관심분야: ${post.interest}
+글감: ${topic.title || ''} ${topic.angle || ''}
+${post.memo ? `블로그 주인의 메모: ${post.memo}\n` : ''}${post.media.length ? `사진 설명: ${post.media.map((m) => m.note || m.originalName).join(', ')}\n` : ''}
+장소 글이면 WebSearch·WebFetch로 그 장소를 찾아(네이버 플레이스, 카카오맵, 구글 지도, 공식 인스타그램·홈페이지를 우선) 아래를 채워:
+- name: 정확한 상호 (지점명 포함)
+- address: 도로명 주소
+- hours: 영업시간. 요일별로 다르면 "월~금 11:00~21:00 / 토·일 10:00~22:00 (화요일 휴무)"처럼 한 줄로, 라스트오더·브레이크타임이 있으면 덧붙이기. 전시는 운영 기간도
+- parking: 주차 가능 여부와 조건 (예: "건물 내 주차 2시간 무료", "주차 불가, 근처 공영주차장 이용")
+- instagram: 공식 인스타그램 계정 @아이디 (없으면 "")
+규칙:
+- 블로그 주인의 메모에 적힌 정보가 있으면 그게 우선이야
+- 찾지 못했거나 확실하지 않은 칸은 지어내지 말고 "" 로 둬
+- 같은 이름의 다른 지점과 헷갈리지 않게 메모·사진의 지역을 확인해
+
+다른 설명 없이 아래 JSON 형식으로만 답해:
+{"isPlace":true,"name":"...","address":"...","hours":"...","parking":"...","instagram":"@..."}`;
+  const json = await askClaudeJson(prompt, { allowedTools: ['WebSearch', 'WebFetch'] });
+  if (!json.isPlace) return { isPlace: false };
+  const pick = (v) => String(v || '').trim();
+  const insta = pick(json.instagram).replace(/^https?:\/\/(www\.)?instagram\.com\//, '').replace(/\/.*$/, '');
+  return {
+    isPlace: true,
+    name: pick(json.name),
+    address: pick(json.address),
+    hours: pick(json.hours),
+    parking: pick(json.parking),
+    instagram: insta && !insta.startsWith('@') ? `@${insta}` : insta,
+  };
+}
+
+// 장소 글 맨 끝에 항상 같은 모양으로 붙이는 기본 정보
+export function placeInfoBlock(info) {
+  const v = (s) => s || '(확인 필요)';
+  return {
+    type: 'info',
+    title: `📌 ${info.name || '매장'} 기본 정보`,
+    items: [
+      `⏰ 영업시간 : ${v(info.hours)}`,
+      `🚗 주차 : ${v(info.parking)}`,
+      `📍 주소 : ${v(info.address)}`,
+      `📷 인스타그램 : ${v(info.instagram)}`,
+    ],
+  };
+}
+
 // 2단계: 선택한 글감으로 사진을 검토하고 블로그 글을 쓴다.
 export async function writeArticle(post, { feedback } = {}) {
   const topic = post.topic;
@@ -122,7 +175,11 @@ ${keywordPlan}
 ※ 블로그 주인의 메모에 체험단·협찬 가이드(꼭 넣을 키워드, 제목 키워드, 반복 횟수, 글자 수, 매장 위치·이벤트 안내 등)가 있으면
   그 조건이 아래 모든 규칙보다 **우선**이야. 지정된 제목 키워드를 메인 키워드로 쓰고, 지정된 횟수·분량을 꼭 지켜.
 
-[실제 검색어 자료]
+${post.placeInfo?.isPlace ? `[장소 기본 정보] — 사실 확인용. 글 맨 끝에 앱이 영업시간·주차·주소·인스타그램을 정해진 모양으로 자동으로 붙이니,
+본문에 이 정보를 목록으로 다시 나열하지 마 (주차가 편했다 같은 경험 이야기는 자연스럽게 써도 돼)
+${JSON.stringify(post.placeInfo)}
+
+` : ''}[실제 검색어 자료]
 ${keywordSection(post)}
 ${post.memo ? `블로그 주인의 메모(경험/의견, 적극 반영): ${post.memo}\n` : ''}
 [참고 자료] — 사실 확인용이야. 문장을 그대로 베끼지 말고, 여러 자료를 종합해 내 말로 다시 써.
@@ -205,5 +262,8 @@ ${BLOCK_SCHEMA}
     const same = (t) => String(t || '').replace(/[\s“”"*]/g, '') === hook.replace(/[\s“”"*]/g, '');
     json.blocks = [{ type: 'quote', text: hook }, ...json.blocks.filter((b) => !(b.type === 'quote' && same(b.text)))];
   }
+  // 장소 글이면 맨 끝에 기본 정보를 붙인다
+  json.blocks = json.blocks.filter((b) => b.type !== 'info');
+  if (post.placeInfo?.isPlace) json.blocks.push(placeInfoBlock(post.placeInfo));
   return json;
 }
