@@ -66,6 +66,10 @@ const stitches = (i, n) => `<div class="stitch">${Array.from({ length: n }, (_, 
   `<svg viewBox="0 0 20 20" class="${k <= i ? "on" : ""}"><path d="M4 4 16 16M16 4 4 16"/></svg>`).join("")}</div>`;
 
 const head = (c) => p("label", c.label) + (c.title ? `<h1>${text(c.title)}</h1>` : "");
+// 문구를 사진 안에 넣는 모양 (style: full=사진 꽉 차게, frame=위아래 여백). at=문구 위치 "bottom"(기본)/"top"
+const STYLES = ["split", "full", "frame"];
+const over = (c, style) => `<div class="over ${style} ${c.at === "top" ? "top" : ""} ${c.type}">${photo(c.photo, "fill")}
+  <section>${head(c)}${p("body", c.body)}</section></div>`;
 const LAYOUTS = {
   // 표지: 사진 전체 + 아래 색면에 제목
   cover: (c) => `${photo(c.photo, "grow")}<section class="copy cover">${head(c)}${p("body", c.body)}</section>`,
@@ -85,8 +89,9 @@ const LAYOUTS = {
     `<li><b>${k + 1}</b><span>${text(s)}</span></li>`).join("")}</ol>${p("body", c.body)}</section>`,
   // 마지막 장: 로고 + 어디서 만나는지
   end: (c) => `<section class="copy full center">${c.logo ? `<img class="logo" src="${esc(file(c.logo))}">` : `<div class="word">yundd market</div>`}
-    ${head(c)}${p("body", c.body)}<div class="where">${(c.where || []).map(([k, v]) =>
-    `<div><span>${text(k)}</span><b>${text(v)}</b></div>`).join("")}</div></section>`,
+    ${head(c)}${p("body", c.body)}${(c.where || []).length ? `<div class="where">${c.where.map(([k, v]) =>
+    `<div><span>${text(k)}</span><b>${text(v)}</b></div>`).join("")}</div>` : ""}${c.search ? `<div class="shops">${text(c.shops)}</div>
+    <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><b>${text(c.search)}</b><span>검색</span></div>` : ""}</section>`,
 };
 
 const css = `${fontCss}
@@ -119,6 +124,21 @@ li b{font-family:var(--title);font-weight:400;font-size:52px;color:var(--accent)
 .center{align-items:center;text-align:center}
 .logo{height:360px;max-width:640px;object-fit:contain}
 .word{font-family:"Jua";font-size:64px;color:var(--accent)}
+.over{position:relative;overflow:hidden;width:100%;color:#fff}
+.over.full{height:100%}.over.frame{height:1080px;margin-top:135px}
+.fill{position:absolute;inset:0}
+.over section{position:absolute;left:0;right:0;bottom:0;padding:200px 72px 64px;display:flex;flex-direction:column;gap:18px;background:linear-gradient(to top,rgba(38,26,17,.66),rgba(38,26,17,.42) 55%,rgba(38,26,17,0));text-shadow:0 2px 14px rgba(38,26,17,.45)}
+.over.full section{padding-bottom:150px}
+.over.top section{bottom:auto;top:0;padding:64px 72px 170px;background:linear-gradient(to bottom,rgba(38,26,17,.62),rgba(38,26,17,.4) 50%,rgba(38,26,17,0))}
+.over h1{font-size:72px}.over.cover h1{font-size:96px;line-height:1.2}
+.over .label{color:#fff}.over .body{color:#fff;font-size:40px;line-height:1.5}
+.over.full::after{content:"";position:absolute;left:0;right:0;bottom:0;height:200px;background:linear-gradient(to top,rgba(38,26,17,.6),rgba(38,26,17,0))}
+.credit{justify-content:flex-end}
+.onphoto{color:#fff;text-shadow:0 1px 8px rgba(38,26,17,.8)}
+.shops{font-size:42px;color:var(--ink)}
+.search{display:flex;align-items:center;gap:24px;width:100%;padding:30px 40px;border-radius:999px;background:#fff;color:#26332B}
+.search svg{width:52px;height:52px;fill:none;stroke:#3E7A5A;stroke-width:2;stroke-linecap:round}
+.search b{font-family:var(--title);font-weight:400;font-size:54px;flex:1;text-align:left}.search span{font-size:36px;color:#3E7A5A}
 .where{display:grid;gap:18px;width:100%}
 .where div{display:flex;justify-content:space-between;align-items:baseline;gap:24px;padding:26px 36px;background:var(--box);border-radius:24px;text-align:left}
 .where span{font-size:34px;color:var(--sub)}.where b{font-weight:400;font-size:42px}
@@ -134,9 +154,16 @@ const cards = spec.cards.map((c, i) => {
   const themeName = c.theme || spec.theme || "ivory";
   const theme = THEMES[themeName];
   if (!theme) throw new Error(`theme "${themeName}"은 없어요. 쓸 수 있는 것: ${Object.keys(THEMES).join(", ")}`);
+  const style = c.style || spec.style || "split";
+  if (!STYLES.includes(style)) throw new Error(`style "${style}"은 없어요. 쓸 수 있는 것: ${STYLES.join(", ")}`);
+  const inPhoto = style !== "split" && (c.type === "cover" || c.type === "photo");
+  const credit = spec.credit || "@yundd_market  |  윤뜨마켓";
+  const foot = style === "split"
+    ? `<footer>${stitches(i, n)}<span>${esc(spec.handle || "@yundd_market")}</span></footer>`
+    : `<footer class="credit ${inPhoto && style === "full" ? "onphoto" : ""}"><span style="white-space:pre">${esc(credit)}</span></footer>`;
   const vars = Object.entries(theme).map(([k, v]) => `--${k}:${v}`).join(";");
-  return `<article style="${vars};--title:'${TITLE_FONTS[spec.font] || TITLE_FONTS.batang}'">${layout(c)}
-    <footer>${stitches(i, n)}<span>${esc(spec.handle || "@yundd_market")}</span></footer></article>`;
+  return `<article style="${vars};--title:'${TITLE_FONTS[spec.font] || TITLE_FONTS.batang}'">${inPhoto ? over(c, style) : layout(c)}
+    ${foot}</article>`;
 });
 
 (async () => {
@@ -158,12 +185,14 @@ const cards = spec.cards.map((c, i) => {
       await els[i].screenshot({ path: f, type: "jpeg", quality: 96 });
       const why = await els[i].evaluate((a) => {
         const box = a.getBoundingClientRect(), foot = a.querySelector("footer").getBoundingClientRect();
-        for (const e of a.querySelectorAll("p,h1,dl,ol,.where,.logo,.word,dd,b")) {
+        for (const e of a.querySelectorAll("p,h1,dl,ol,.where,.search,.shops,.logo,.word,dd,b")) {
           const r = e.getBoundingClientRect();
           if (r.bottom > foot.top - 8 || r.top < box.top + 40 || r.right > box.right - 40) return "글이 칸을 넘쳐요: " + e.textContent.slice(0, 20);
         }
         const g = a.querySelector(".grow");
         if (g && g.getBoundingClientRect().height < 560) return "글이 많아 사진이 너무 작아요";
+        const sec = a.querySelector(".over section");
+        if (sec && sec.getBoundingClientRect().height > 760) return "글이 사진을 너무 많이 가려요";
         const broken = [...a.querySelectorAll("img")].find((m) => !m.naturalWidth);
         return broken ? "사진을 열 수 없어요 (HEIC면 JPG로 바꾸세요): " + broken.src : "";
       });
