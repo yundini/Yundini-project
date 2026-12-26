@@ -154,7 +154,7 @@ const cards = spec.cards.map((c, i) => {
   const themeName = c.theme || spec.theme || "ivory";
   const theme = THEMES[themeName];
   if (!theme) throw new Error(`theme "${themeName}"은 없어요. 쓸 수 있는 것: ${Object.keys(THEMES).join(", ")}`);
-  const style = c.style || spec.style || "split";
+  const style = c.style || spec.style || "full";
   if (!STYLES.includes(style)) throw new Error(`style "${style}"은 없어요. 쓸 수 있는 것: ${STYLES.join(", ")}`);
   const inPhoto = style !== "split" && (c.type === "cover" || c.type === "photo");
   const credit = spec.credit || "@yundd_market  |  윤뜨마켓";
