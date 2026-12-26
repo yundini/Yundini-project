@@ -1,4 +1,9 @@
+<!DOCTYPE html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
+<meta name="claude:search" content="__TITLE__ __COUNT__장을 모아 보고 버튼 하나로 zip 파일로 받는 사진 모음 페이지.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
@@ -13,7 +18,8 @@
   :root:not([data-theme="light"]) { --bg:#171412; --surface:#211d1a; --fg:#eee8e3; --muted:#a59a92; --line:#352f2b; --accent:#d9a68c; --accent-fg:#22140d; color-scheme: dark; }
 }
 :root[data-theme="dark"] { --bg:#171412; --surface:#211d1a; --fg:#eee8e3; --muted:#a59a92; --line:#352f2b; --accent:#d9a68c; --accent-fg:#22140d; color-scheme: dark; }
-body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6; }
+*{ box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6; }
 .wrap { max-width: 1120px; margin: 0 auto; padding-inline: 16px; padding-block: 28px 56px; display: grid; gap: 28px; }
 header { display: grid; gap: 12px; }
 h1 { font-family: var(--font-display); font-size: clamp(26px, 5vw, 38px); line-height: 1.2; margin: 0; text-wrap: balance; }
