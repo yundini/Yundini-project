@@ -1,5 +1,7 @@
 import { askClaudeJson } from './claude.js';
 import { UPLOAD_DIR } from './paths.js';
+import { ICONS } from './cardIcons.js';
+import { isCardId } from './cards.js';
 
 const sourceDigest = (sources, bodyChars) =>
   sources
@@ -95,12 +97,12 @@ ${lines.join('\n')}
 }
 
 // 장소(카페·식당·전시 등) 리뷰면 웹 검색으로 주소·영업시간·주차·인스타그램을 찾는다.
-// 장소 글이 아니면 { isPlace: false }.
+// 제품 리뷰면 가격·용량·구매처를 찾아 product에 담는다. 둘 다 아니면 { isPlace: false, product: null }.
 export async function findPlaceInfo(post) {
   const topic = post.topic || {};
   const prompt = `너는 네이버 블로그 리뷰 글의 사실 확인 담당이야.
 아래 글이 특정 장소(카페, 식당, 술집, 빵집, 전시장, 팝업스토어, 매장, 병원·피부과, 숙소, 체험 공간 등)를 리뷰하는 글인지 먼저 판단해.
-온라인으로 산 제품 리뷰처럼 장소와 상관없으면 {"isPlace":false} 만 답해.
+장소 글이 아니라 특정 제품을 리뷰하는 글이면 isPlace는 false로 하고 product를 채워. 특정 장소도 제품도 없는 글이면 {"isPlace":false,"product":null} 만 답해.
 
 관심분야: ${post.interest}
 글감: ${topic.title || ''} ${topic.angle || ''}
@@ -111,16 +113,37 @@ ${post.memo ? `블로그 주인의 메모: ${post.memo}\n` : ''}${post.media.len
 - hours: 영업시간. 요일별로 다르면 "월~금 11:00~21:00 / 토·일 10:00~22:00 (화요일 휴무)"처럼 한 줄로, 라스트오더·브레이크타임이 있으면 덧붙이기. 전시는 운영 기간도
 - parking: 주차 가능 여부와 조건 (예: "건물 내 주차 2시간 무료", "주차 불가, 근처 공영주차장 이용")
 - instagram: 공식 인스타그램 계정 @아이디 (없으면 "")
+제품 글이면 WebSearch·WebFetch로 공식 판매처를 확인해 product를 채워:
+- name: 정확한 제품 이름
+- price: 가격 (정가·할인가가 다르면 짧게 함께)
+- volume: 용량·구성 (예: "100g x 10봉")
+- seller: 구매처 (예: "공식 스마트스토어, 쿠팡")
+- extras: 이 제품을 살 때 꼭 궁금해할 정보만 0~3개, {"label":"짧은 이름","value":"내용"}.
+  예: 화장품은 피부 타입·사용 순서, 반려동물 제품은 급여 대상·급여량, 식품은 조리법·보관, 전자·생활용품은 크기·호환 기기·구성품. 확인된 것만 넣고 없으면 []
 규칙:
 - 블로그 주인의 메모에 적힌 정보가 있으면 그게 우선이야
+- 메모의 체험단 가이드에 가격을 적지 말라는 조건이 있으면 price를 "언급 금지"로 적어
 - 찾지 못했거나 확실하지 않은 칸은 지어내지 말고 "" 로 둬
 - 같은 이름의 다른 지점과 헷갈리지 않게 메모·사진의 지역을 확인해
 
 다른 설명 없이 아래 JSON 형식으로만 답해:
-{"isPlace":true,"name":"...","address":"...","hours":"...","parking":"...","instagram":"@..."}`;
+{"isPlace":true,"name":"...","address":"...","hours":"...","parking":"...","instagram":"@..."}
+또는 {"isPlace":false,"product":{"name":"...","price":"...","volume":"...","seller":"...","extras":[{"label":"...","value":"..."}]}}`;
   const json = await askClaudeJson(prompt, { allowedTools: ['WebSearch', 'WebFetch'] });
-  if (!json.isPlace) return { isPlace: false };
   const pick = (v) => String(v || '').trim();
+  if (!json.isPlace) {
+    const p = json.product;
+    return {
+      isPlace: false,
+      product: p && pick(p.name)
+        ? {
+            name: pick(p.name), price: pick(p.price), volume: pick(p.volume), seller: pick(p.seller),
+            extras: (Array.isArray(p.extras) ? p.extras : [])
+              .map((x) => ({ label: pick(x?.label), value: pick(x?.value) })).filter((x) => x.label && x.value).slice(0, 3),
+          }
+        : null,
+    };
+  }
   const insta = pick(json.instagram).replace(/^https?:\/\/(www\.)?instagram\.com\//, '').replace(/\/.*$/, '');
   return {
     isPlace: true,
@@ -147,6 +170,21 @@ export function placeInfoBlock(info) {
   };
 }
 
+// 제품 글 맨 끝에 붙이는 기본 정보 (가격·용량·구매처는 항상, 나머지는 제품에 맞는 것만)
+export function productInfoBlock(p) {
+  const v = (s) => s || '(확인 필요)';
+  return {
+    type: 'info',
+    title: `📌 ${p.name} 기본 정보`,
+    items: [
+      ...(p.price === '언급 금지' ? [] : [`💰 가격 : ${v(p.price)}`]),
+      `📦 용량·구성 : ${v(p.volume)}`,
+      `🛒 구매처 : ${v(p.seller)}`,
+      ...p.extras.map((x) => `✔ ${x.label} : ${x.value}`),
+    ],
+  };
+}
+
 // 2단계: 선택한 글감으로 사진을 검토하고 블로그 글을 쓴다.
 export async function writeArticle(post, { feedback } = {}) {
   const topic = post.topic;
@@ -154,7 +192,7 @@ export async function writeArticle(post, { feedback } = {}) {
   const refs = related.length ? related : post.sources;
 
   const previous = feedback && post.article
-    ? `\n이전에 쓴 글(JSON):\n${JSON.stringify({ title: post.article.title, blocks: post.article.blocks })}\n\n블로그 주인의 수정 요청: ${feedback}\n위 요청을 반영해서 글을 다시 써줘.\n`
+    ? `\n이전에 쓴 글(JSON):\n${JSON.stringify({ title: post.article.title, blocks: post.article.blocks.filter((b) => !isCardId(b.mediaId)) })}\n\n블로그 주인의 수정 요청: ${feedback}\n위 요청을 반영해서 글을 다시 써줘.\n`
     : '';
 
   const keywordPlan = topic.keyword
@@ -178,6 +216,9 @@ ${keywordPlan}
 ${post.placeInfo?.isPlace ? `[장소 기본 정보] — 사실 확인용. 글 맨 끝에 앱이 영업시간·주차·주소·인스타그램을 정해진 모양으로 자동으로 붙이니,
 본문에 이 정보를 목록으로 다시 나열하지 마 (주차가 편했다 같은 경험 이야기는 자연스럽게 써도 돼)
 ${JSON.stringify(post.placeInfo)}
+
+` : ''}${post.placeInfo?.product ? `[제품 기본 정보] — 사실 확인용. 글 맨 끝에 앱이 정해진 모양으로 자동으로 붙이니, 본문에 목록으로 다시 나열하지 마
+${JSON.stringify(post.placeInfo.product)}
 
 ` : ''}[실제 검색어 자료]
 ${keywordSection(post)}
@@ -231,11 +272,23 @@ ${mediaSection(post)}
   메인 키워드 → 세부 키워드(롱테일) → 연관 검색어 → 지역·상황·대상 키워드 순서로.
   "일상", "소통", "맞팔"처럼 글과 무관한 태그나 같은 말 반복은 빼
 - seo.tip: 이 글이 검색에 더 잘 걸리려면 블로그 주인이 해 볼 만한 것 한두 문장 (예: 직접 찍은 사진 추가, 가격 정보 보완)
+
+[본문 그림(cards) 규칙] — 앱이 이 내용으로 그림 두 장을 그려 넣어. blocks에는 다시 넣지 마
+- cards.title: 후킹 멘트 바로 다음에 들어가는 제목 그림
+  - label: 짧은 분류 한 줄, 14자 안쪽. 장소는 "성수동 · 성수역", 제품은 "고양이 간식 · 솔직 후기"처럼
+  - title: 글 제목을 지역 말머리 없이 두 줄로 나눈 배열. 한 줄에 12자 안쪽, 메인 키워드 포함
+  - sub: 글 분위기를 담은 한마디, 18자 안쪽 (후킹 멘트와 다른 말)
+- cards.review: 글 끝에 들어가는 총평 그림
+  - name: 상호나 제품 이름, sub: 짧은 설명 15자 안쪽
+  - verdict: **한 줄 총평**. 써 본 느낌을 솔직하게 한 문장, 35자 안쪽
+  - recommend: **이런 분께 추천** 3개. 구체적인 상황으로 "~한 분", 각 24자 안쪽
+- 메모·사진·본문에 근거가 있는 내용만 쓰고, 없는 경험이나 효과를 지어내지 마. 메모에 "내돈내산"이라고 없으면 그 말을 쓰지 마
+- icon(두 그림 같은 것): 가장 잘 어울리는 하나 — ${Object.entries(ICONS).map(([id, v]) => `${id}(${v.label})`).join(', ')}
 ${previous}
 ${BLOCK_SCHEMA}
 
 다른 설명 없이 아래 JSON 형식으로만 답해:
-{"title":"...","hook":"후킹 멘트","seo":{"mainKeyword":"메인 키워드","subKeywords":["세부 키워드"],"tip":"..."},"tags":["..."],"mediaReview":[{"id":"m1","use":true,"reason":"판단 이유","orientation":"landscape","focusY":0.4,"rotate":0}],"blocks":[...]}`;
+{"title":"...","hook":"후킹 멘트","seo":{"mainKeyword":"메인 키워드","subKeywords":["세부 키워드"],"tip":"..."},"tags":["..."],"mediaReview":[{"id":"m1","use":true,"reason":"판단 이유","orientation":"landscape","focusY":0.4,"rotate":0}],"cards":{"title":{"icon":"cafe","label":"...","title":["첫 줄","둘째 줄"],"sub":"..."},"review":{"icon":"cafe","name":"...","sub":"...","verdict":"...","recommend":["...","...","..."]}},"blocks":[...]}`;
 
   const json = await askClaudeJson(prompt, {
     allowedTools: post.media.some((m) => m.kind === 'image') ? ['Read'] : [],
@@ -262,8 +315,9 @@ ${BLOCK_SCHEMA}
     const same = (t) => String(t || '').replace(/[\s“”"*]/g, '') === hook.replace(/[\s“”"*]/g, '');
     json.blocks = [{ type: 'quote', text: hook }, ...json.blocks.filter((b) => !(b.type === 'quote' && same(b.text)))];
   }
-  // 장소 글이면 맨 끝에 기본 정보를 붙인다
+  // 장소·제품 글이면 맨 끝에 글자로 된 기본 정보를 붙인다
   json.blocks = json.blocks.filter((b) => b.type !== 'info');
   if (post.placeInfo?.isPlace) json.blocks.push(placeInfoBlock(post.placeInfo));
+  else if (post.placeInfo?.product) json.blocks.push(productInfoBlock(post.placeInfo.product));
   return json;
 }

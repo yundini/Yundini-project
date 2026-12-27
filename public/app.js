@@ -495,9 +495,11 @@ function mediaTag(post, m, attrs = '') {
   return m.kind === 'video' ? `<video src="${src}" controls playsinline ${attrs}></video>` : `<img src="${src}" alt="" ${attrs}>`;
 }
 
+const isCard = (b) => String(b.mediaId || '').startsWith('card-');
+
 function renderPreview(post) {
   const a = post.article;
-  const byId = Object.fromEntries(post.media.map((m) => [m.id, m]));
+  const byId = Object.fromEntries([...post.media, ...Object.values(post.cards || {})].map((m) => [m.id, m]));
   // 발행 때와 같이: 사진+설명 묶음 뒤 다음 사진·소제목 앞에 빈 줄 6개
   let afterMedia = false;
   let textAfterMedia = false;
@@ -510,7 +512,7 @@ function renderPreview(post) {
     let pre = '';
     if (b.type === 'media' && byId[b.mediaId]) {
       pre = gap(b);
-      afterMedia = true;
+      afterMedia = !isCard(b); // 제목·총평 그림 뒤에는 묶음 구분용 빈 줄이 없다
       textAfterMedia = false;
     } else if (b.type === 'heading') pre = gap(b);
     else if (afterMedia) textAfterMedia = true;
@@ -578,10 +580,81 @@ function renderSeo(post) {
     </div>`;
 }
 
+// ---------------- 본문 그림 (제목 그림 / 총평 그림) ----------------
+const CARD_FORMS = {
+  title: {
+    name: '제목 그림', where: '후킹 멘트 바로 다음에 들어가요.',
+    fields: [
+      ['label', '위쪽 손글씨', '예: 성수동 · 성수역'], ['title', '제목 (최대 2줄)', '성수 오마카세 추천\n오사이초밥 솔직 후기', 2],
+      ['sub', '아래 작은 글씨', '예: 한 점씩 천천히 즐긴 저녁'],
+    ],
+  },
+  review: {
+    name: '총평 그림', where: '글 끝, 글자로 된 기본 정보 바로 위에 들어가요.',
+    fields: [
+      ['name', '가게·제품 이름', '예: 오사이초밥 성수점'], ['sub', '이름 아래 작은 글씨', '예: 성수 오마카세 후기'],
+      ['verdict', '한 줄 총평', '예: 부담 없이 즐기는 오마카세'], ['recommend', '이런 분께 추천 (한 줄에 하나, 최대 4개)', '오마카세가 처음인 분', 4],
+    ],
+  },
+};
+
+function renderCardForms(post) {
+  return Object.entries(CARD_FORMS).map(([key, form]) => {
+    const card = post.cards?.[key];
+    const d = card?.data || post.article.cards?.[key] || {};
+    const fields = form.fields.map(([f, label, ph, rows]) => {
+      const attrs = `id="card-${key}-${f}" data-field="${f}" placeholder="${esc(ph)}"`;
+      const value = Array.isArray(d[f]) ? d[f].join('\n') : d[f] || '';
+      return `<label for="card-${key}-${f}">${label}</label>` + (rows ? `<textarea ${attrs} rows="${rows}">${esc(value)}</textarea>` : `<input type="text" ${attrs} value="${esc(value)}" />`);
+    }).join('');
+    return `
+    <details class="card-edit" data-card="${key}">
+      <summary>🖼 ${form.name} ${card ? '고치기' : '만들기'}</summary>
+      <p class="hint">${form.where}</p>
+      ${fields}
+      <label for="card-${key}-icon">그림</label><select id="card-${key}-icon" data-field="icon" data-now="${esc(d.icon || '')}"></select>
+      <div class="row">${card ? '<button class="ghost danger" data-card-remove>그림 빼기</button>' : ''}<span class="spacer"></span><button class="primary" data-card-save>${card ? '다시 그리기' : '만들기'}</button></div>
+    </details>`;
+  }).join('');
+}
+
+function bindCardForms(id) {
+  const forms = document.querySelectorAll('[data-card]');
+  api('/api/card-icons').then((icons) => forms.forEach((form) => {
+    const sel = form.querySelector('select');
+    sel.innerHTML = icons.map((i) => `<option value="${esc(i.id)}" ${i.id === sel.dataset.now ? 'selected' : ''}>${esc(i.label)}</option>`).join('');
+  })).catch(() => {});
+  forms.forEach((form) => {
+    const url = `/api/posts/${id}/cards/${form.dataset.card}`;
+    form.querySelector('[data-card-save]').onclick = async (e) => {
+      const btn = e.currentTarget;
+      const body = Object.fromEntries([...form.querySelectorAll('[data-field]')].map((el) => [el.dataset.field, el.value]));
+      btn.disabled = true;
+      btn.textContent = '그리는 중...';
+      try {
+        await api(url, { method: 'PUT', body });
+        renderPost(id);
+      } catch (err) {
+        alert(err.message); // 적은 내용이 사라지지 않게 화면은 그대로 둔다
+        btn.disabled = false;
+        btn.textContent = '다시 시도';
+      }
+    };
+    const remove = form.querySelector('[data-card-remove]');
+    if (remove) {
+      remove.onclick = async () => {
+        if (!confirm('이 그림을 글에서 뺄까요? 나중에 다시 만들 수 있어요.')) return;
+        await api(url, { method: 'DELETE' }).catch((e) => alert(e.message));
+        renderPost(id);
+      };
+    }
+  });
+}
+
 function renderEditor(post) {
   const a = post.article;
   const blocks = a.blocks.map((b, i) => {
-    if (b.type === 'divider') return '';
+    if (b.type === 'divider' || isCard(b)) return ''; // 제목·총평 그림은 따로 고친다
     const kind = { heading: '소제목', paragraph: '문단', quote: '인용구', list: '목록 (줄마다 한 항목)', info: '기본 정보 (줄마다 한 항목)', media: '사진/동영상 설명' }[b.type] || b.type;
     const value = b.type === 'list' || b.type === 'info' ? (b.items || []).join('\n') : b.type === 'media' ? b.caption || '' : b.text;
     return `<div class="edit-block"><div class="kind">${kind}${b.type === 'media' ? ` (${esc(b.mediaId)})` : ''}</div>
@@ -660,6 +733,7 @@ async function renderPost(id, jobFromUrl) {
     ${post.article ? `
     <div class="card">
       <div class="row" style="margin-top:0"><h2 style="margin:0">2. 미리보기</h2><span class="spacer"></span><button id="editBtn">직접 수정</button></div>
+      ${renderCardForms(post)}
       <div id="previewArea">${renderPreview(post)}</div>
       ${renderSeo(post)}
       <label for="feedback">AI에게 수정 요청</label>
@@ -755,6 +829,7 @@ async function renderPost(id, jobFromUrl) {
   };
 
   if (!post.article) return;
+  bindCardForms(id);
 
   document.getElementById('rewriteBtn').onclick = () => {
     const feedback = document.getElementById('feedback').value.trim();

@@ -6,6 +6,7 @@ import { LOG_DIR } from './paths.js';
 import { withNaverBrowser } from './browser.js';
 import { toSegments } from './format.js';
 import { mediaPath } from './imageEdit.js';
+import { isCardId, allMedia } from './cards.js';
 
 const WRITE_URL = 'https://blog.naver.com/GoBlogWrite.naver';
 const PASTE_KEY = process.platform === 'darwin' ? 'Meta+V' : 'Control+V';
@@ -242,6 +243,23 @@ async function uploadVideo(page, frame, media, title) {
   await pause(1000);
 }
 
+// 네이버는 맨 처음 올린 사진을 대표 사진으로 쓴다. 제목 그림이 대표가 되지 않도록
+// 첫 번째 내 사진을 대표로 바꾼다. 실패해도 발행은 계속한다.
+async function setRepresentative(page, frame, segments, log) {
+  const images = segments.filter((s) => s.kind === 'image');
+  const first = images.findIndex((s) => !isCardId(s.media.id));
+  if (first <= 0) return; // 내 사진이 없거나 이미 맨 처음
+  try {
+    const photo = frame.locator('.se-component.se-image').nth(first);
+    await photo.scrollIntoViewIfNeeded({ timeout: 3000 });
+    await photo.hover({ timeout: 3000, force: true });
+    await photo.locator('.se-set-rep-image-button').first().click({ timeout: 3000, force: true });
+    log('대표 사진을 제목 그림 말고 첫 번째 내 사진으로 골랐어요.');
+  } catch {
+    log('대표 사진을 자동으로 바꾸지 못했어요. 네이버 글쓰기 화면에서 원하는 사진의 "대표"를 눌러 주세요.');
+  }
+}
+
 async function addTags(page, frame, tags, log) {
   const input = frame.locator('#tag-input, input[placeholder*="태그"]').first();
   if (!(await input.isVisible({ timeout: 5000 }).catch(() => false))) {
@@ -271,7 +289,7 @@ async function waitForPostUrl(page, frame, timeout = 60000) {
 // mode: 'publish' = 바로 발행, 'draft' = 임시저장 (네이버 앱에서 확인 후 직접 발행)
 export async function publishToNaver(post, { mode = 'publish' } = {}, log) {
   const article = post.article;
-  const segments = toSegments(article.blocks, post.media, article.tags);
+  const segments = toSegments(article.blocks, allMedia(post), article.tags);
 
   return withNaverBrowser('발행', async (ctx) => {
     const page = await ctx.newPage();
@@ -310,6 +328,7 @@ export async function publishToNaver(post, { mode = 'publish' } = {}, log) {
       log(`입력 결과 화면: /api/logs/${shot}`);
 
       await waitUploadsDone(frame, log);
+      await setRepresentative(page, frame, segments, log);
 
       if (mode === 'draft') {
         log('임시저장 중...');

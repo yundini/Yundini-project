@@ -1,3 +1,5 @@
+import { isCardId } from './cards.js';
+
 // 글 블록을 네이버 스마트에디터에 붙여넣을 HTML로 변환한다.
 // 에디터가 붙여넣기 때 살려주는 서식(굵게, 글자 크기, 색, 정렬) 위주로 만든다.
 
@@ -76,7 +78,7 @@ export function toSegments(blocks, media, tags = []) {
       if (!m) continue;
       gapBefore(block);
       flush();
-      afterMedia = true;
+      afterMedia = !isCardId(m.id); // 제목·총평 그림 뒤에는 묶음 구분용 빈 줄을 넣지 않는다
       textAfterMedia = false;
       segments.push({ kind: m.kind, media: m });
       if (block.caption) text.push({ type: 'caption', text: block.caption });

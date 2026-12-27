@@ -15,6 +15,8 @@ import { collectSources } from './research.js';
 import { suggestTopics, writeArticle, findPlaceInfo } from './writer.js';
 import { publishToNaver } from './publisher.js';
 import { applyImageEdits, editsFromReview } from './imageEdit.js';
+import { createCard, createCards, placeCards, removeCardFile, requireCardKey } from './cards.js';
+import { iconList } from './cardIcons.js';
 import * as settings from './settings.js';
 import { keywordVolumes } from './searchad.js';
 
@@ -226,6 +228,39 @@ app.post('/api/posts/:id/media/:mediaId/edit', wrap(async (req, res) => {
   res.json(updated);
 }));
 
+// ---- 본문 그림: 제목 그림(title), 총평 그림(review) ----
+app.get('/api/card-icons', (req, res) => res.json(iconList()));
+
+const requireIdlePost = (id) => {
+  const post = requirePost(id);
+  if (!post.article) throw new Error('글을 먼저 만들어 주세요.');
+  if (runningJobFor(post.id)) throw new Error('작업이 진행 중이에요. 끝난 뒤에 다시 시도해 주세요.');
+  return post;
+};
+
+app.put('/api/posts/:id/cards/:key', wrap(async (req, res) => {
+  const key = requireCardKey(req.params.key);
+  const post = requireIdlePost(req.params.id);
+  const card = await createCard(post, key, req.body, { edited: true });
+  if (!card) throw new Error(key === 'title' ? '제목을 적어 주세요.' : '이름, 한 줄 총평, 추천 대상을 모두 적어 주세요.');
+  const now = requirePost(post.id);
+  const cards = { ...now.cards, [key]: card };
+  res.json(store.updatePost(post.id, {
+    cards, cardOff: { ...now.cardOff, [key]: false }, article: { ...now.article, blocks: placeCards(now.article.blocks, cards) },
+  }));
+}));
+
+app.delete('/api/posts/:id/cards/:key', wrap(async (req, res) => {
+  const key = requireCardKey(req.params.key);
+  const post = requireIdlePost(req.params.id);
+  const cards = { ...post.cards };
+  removeCardFile(cards[key]);
+  delete cards[key];
+  res.json(store.updatePost(post.id, { // cardOff: 다시 쓰기를 해도 뺀 그림은 다시 넣지 않는다
+    cards, cardOff: { ...post.cardOff, [key]: true }, article: { ...post.article, blocks: placeCards(post.article.blocks, cards) },
+  }));
+}));
+
 app.get('/media/:postId/:file', (req, res) => {
   const file = path.join(UPLOAD_DIR, path.basename(req.params.postId), path.basename(req.params.file));
   if (!fs.existsSync(file)) return res.sendStatus(404);
@@ -285,16 +320,20 @@ app.post('/api/posts/:id/write', wrap(async (req, res) => {
   store.updatePost(post.id, { topic });
 
   const job = startPostJob(post, 'write', async (log) => {
-    if (!store.getPost(post.id).placeInfo) {
-      log('장소 글이면 영업시간·주차·주소·인스타그램을 찾는 중...');
+    const known = store.getPost(post.id).placeInfo;
+    // 제품 정보 기능이 생기기 전에 찾아 둔 자료에는 product가 없어서 한 번 더 찾는다
+    if (!known || (!known.isPlace && known.product === undefined)) {
+      log('기본 정보(장소: 영업시간·주차·주소 / 제품: 가격·용량·구매처)를 찾는 중...');
       try {
         const placeInfo = await findPlaceInfo(store.getPost(post.id));
         store.updatePost(post.id, { placeInfo });
         log(placeInfo.isPlace
           ? `장소 정보 찾음: ${placeInfo.name || '(이름 확인 필요)'} — 빈칸은 "(확인 필요)"로 들어가요`
-          : '장소 리뷰가 아니라서 기본 정보는 넣지 않아요');
+          : placeInfo.product
+            ? `제품 정보 찾음: ${placeInfo.product.name} — 빈칸은 "(확인 필요)"로 들어가요`
+            : '특정 장소·제품 리뷰가 아니라서 기본 정보는 넣지 않아요');
       } catch (err) {
-        log(`장소 정보를 찾지 못했어요(건너뜀): ${err.message}`);
+        log(`기본 정보를 찾지 못했어요(건너뜀): ${err.message}`);
       }
     }
     log(feedback ? 'AI가 수정 요청을 반영해 다시 쓰는 중...' : 'AI가 사진을 검토하고 글을 쓰는 중... (1~3분)');
@@ -305,6 +344,10 @@ app.post('/api/posts/:id/write', wrap(async (req, res) => {
       log('AI 판단에 따라 사진을 가로로 자르거나 바로 세우는 중...');
       store.updatePost(post.id, { media: await applyImageEdits(store.getPost(post.id), edits, log) });
     }
+    log('제목 그림과 총평 그림을 그리는 중...');
+    const now = store.getPost(post.id);
+    const cards = await createCards(now, log);
+    store.updatePost(post.id, { cards, article: { ...now.article, blocks: placeCards(now.article.blocks, cards) } });
     log('글 작성 완료! 미리보기에서 확인해 주세요.');
   });
   res.json({ jobId: job.id });
