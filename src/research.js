@@ -118,6 +118,12 @@ export function searchQueries(interest) {
   return [...new Set([interest.trim(), ...parts])].slice(0, 5);
 }
 
+// 검색량·추이를 물어볼 때 쓰는 키워드: 여러 말을 이어 쓴 관심분야는 나눈 것만 쓴다 ("가 / 나 / 다"는 한 검색어가 아니다)
+export function interestKeywords(interest) {
+  const [whole, ...parts] = searchQueries(interest);
+  return parts.length ? parts : [whole];
+}
+
 const ENOUGH_SOURCES = 6;
 
 async function collectFor(page, query, sources, log) {

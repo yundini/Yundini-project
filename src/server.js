@@ -11,7 +11,7 @@ import * as store from './store.js';
 import { startJob, getJob, runningJobFor, anyJobRunning } from './jobs.js';
 import { checkUpdate, applyUpdate, RESTART_CODE } from './update.js';
 import * as browser from './browser.js';
-import { collectSources } from './research.js';
+import { collectSources, interestKeywords } from './research.js';
 import { collectTrends } from './trends.js';
 import { suggestTopics, writeArticle, findPlaceInfo } from './writer.js';
 import { publishToNaver } from './publisher.js';
@@ -289,7 +289,7 @@ app.post('/api/posts/:id/research', wrap(async (req, res) => {
     if (settings.searchAdReady()) {
       try {
         log('검색광고 API로 키워드 월간 검색량 조회 중...');
-        const words = [post.interest, ...keywords.autocomplete, ...keywords.related].slice(0, 20);
+        const words = [...interestKeywords(post.interest), ...keywords.autocomplete, ...keywords.related].slice(0, 20);
         const { results, related } = await keywordVolumes(words, { relatedLimit: 15 });
         keywords.volumes = [...results.filter((r) => !r.notFound), ...related];
         log(`검색량 조회 완료: ${keywords.volumes.slice(0, 3).map((v) => `${v.keyword} ${v.total.toLocaleString()}`).join(', ')}`);

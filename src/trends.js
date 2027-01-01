@@ -1,6 +1,7 @@
 import { playwright, launchExtras } from './setup.js';
 import { withNaverBrowser, hasSessionCookies } from './browser.js';
 import { askClaudeJson } from './claude.js';
+import { interestKeywords } from './research.js';
 
 // 지금 뜨는 검색어 점검: 네이버 데이터랩(쇼핑 인기검색어·검색어 추이) + 크리에이터 어드바이저(트렌드 탭).
 // 공식 API가 아니라 화면이 쓰는 주소를 읽으므로 네이버가 화면을 바꾸면 못 읽을 수 있다.
@@ -76,13 +77,19 @@ export function weeklyChange(data) {
 async function searchTrend(page, keywords) {
   await page.goto(`${DATALAB}/keyword/trendSearch.naver`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const compact = (d) => d.replace(/-/g, '');
-  const { hashKey } = await ask(page, '/qcHash.naver', {
+  const { hashKey, message } = await ask(page, '/qcHash.naver', {
+    qcType: '',
     queryGroups: keywords.map((k) => `${k}__SZLIG__${k}`).join('__OUML__'),
     startDate: compact(kstDay(31)), endDate: compact(kstDay(1)), timeUnit: 'date', gender: '', age: '', device: '',
   });
-  if (!hashKey) throw new Error('검색어 추이를 받지 못했어요');
-  await page.goto(`${DATALAB}/keyword/trendResult.naver?hashKey=${encodeURIComponent(hashKey)}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  const groups = JSON.parse(await page.locator('#graph_data').first().textContent({ timeout: 10000 }));
+  if (!hashKey) throw new Error(`검색어 추이를 받지 못했어요${message ? ` (${message})` : ''}`);
+  // 결과 화면의 스크립트가 숫자를 지우기 전에, 서버가 보낸 원본에서 읽는다
+  const raw = await page.evaluate(async (u) => {
+    const html = await (await fetch(u)).text();
+    return new DOMParser().parseFromString(html, 'text/html').querySelector('#graph_data')?.textContent || '';
+  }, `/keyword/trendResult.naver?hashKey=${encodeURIComponent(hashKey)}`);
+  if (!raw.trim()) throw new Error('추이 결과 화면에서 숫자를 찾지 못했어요');
+  const groups = JSON.parse(raw);
   return groups.map((g) => ({ keyword: g.title, change: weeklyChange(g.data) })).filter((g) => g.keyword && g.change !== null);
 }
 
@@ -158,7 +165,7 @@ export async function collectTrends(post, keywords, log) {
       // 영어로 된 기술 오류는 화면에 쉬운 말로 보여 주고, 원문은 터미널에 남긴다
       const raw = String(err.message).split('\n')[0];
       if (!/^[가-힣]/.test(raw)) console.error(`[trends] ${name}: ${raw}`);
-      const note = /^[가-힣]/.test(raw) ? raw : '네이버에서 읽지 못했어요 (접속 문제이거나 화면이 바뀐 것 같아요)';
+      const note = /^[가-힣]/.test(raw) ? raw : `네이버에서 읽지 못했어요 (원인: ${raw.replace(/^page\.\w+: /, '').slice(0, 80)})`;
       out.status.push({ name, ok: false, note });
       log(`⚠️ ${name} 건너뜀: ${note}`);
     }
@@ -171,7 +178,7 @@ export async function collectTrends(post, keywords, log) {
     const { chromium } = await playwright();
     browser = await chromium.launch({ headless: true, ...launchExtras() });
     const page = await (await browser.newContext({ locale: 'ko-KR', timezoneId: 'Asia/Seoul' })).newPage();
-    const words = [...new Set([post.interest, ...keywords.autocomplete, ...keywords.related].filter((k) => k.length <= 30))].slice(0, 5);
+    const words = [...new Set([...interestKeywords(post.interest), ...keywords.autocomplete, ...keywords.related].filter((k) => k.length <= 30))].slice(0, 5);
     await step('데이터랩 검색어 추이', async () => {
       out.search = await searchTrend(page, words);
       if (!out.search.length) throw new Error('검색량이 적어 추이가 없어요');
