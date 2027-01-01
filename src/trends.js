@@ -1,0 +1,201 @@
+import { playwright, launchExtras } from './setup.js';
+import { withNaverBrowser, hasSessionCookies } from './browser.js';
+import { askClaudeJson } from './claude.js';
+
+// 지금 뜨는 검색어 점검: 네이버 데이터랩(쇼핑 인기검색어·검색어 추이) + 크리에이터 어드바이저(트렌드 탭).
+// 공식 API가 아니라 화면이 쓰는 주소를 읽으므로 네이버가 화면을 바꾸면 못 읽을 수 있다.
+// 그래서 하나가 실패해도 나머지와 글쓰기는 계속하고, 왜 못 읽었는지 status로 남긴다.
+
+const SHOPPING = {
+  패션의류: '50000000', 패션잡화: '50000001', '화장품/미용': '50000002', '디지털/가전': '50000003', '가구/인테리어': '50000004',
+  '출산/육아': '50000005', 식품: '50000006', '스포츠/레저': '50000007', '생활/건강': '50000008', '여가/생활편의': '50000009',
+};
+const PET = '반려동물'; // 데이터랩에서는 생활/건강 아래에 있어서 번호를 찾아 쓴다
+const BLOG_TOPICS = [
+  '문학·책', '영화', '미술·디자인', '공연·전시', '음악', '드라마', '스타·연예인', '만화·애니', '방송', '일상·생각', '육아·결혼', '반려동물',
+  '좋은글·이미지', '패션·미용', '인테리어·DIY', '요리·레시피', '상품리뷰', '원예·재배', '게임', '스포츠', '사진', '자동차', '취미',
+  '국내여행', '세계여행', '맛집', 'IT·컴퓨터', '사회·정치', '건강·의학', '비즈니스·경제', '어학·외국어', '교육·학문',
+];
+const DATALAB = 'https://datalab.naver.com';
+const ADVISOR = 'https://creator-advisor.naver.com';
+const DAY = 86400000;
+
+// 한국 날짜 기준 n일 전 (YYYY-MM-DD)
+export const kstDay = (daysAgo, now = Date.now()) => new Date(now + 9 * 3600000 - daysAgo * DAY).toISOString().slice(0, 10);
+
+async function pickTopic(post) {
+  const json = await askClaudeJson(`네이버 블로그 글의 분야를 골라줘.
+관심분야: ${post.interest}
+${post.memo ? `메모: ${post.memo.slice(0, 500)}\n` : ''}
+- shopping: 제품 글이면 가장 가까운 쇼핑 분야 하나, 제품과 무관하면 "". 후보: ${[...Object.keys(SHOPPING), PET].join(', ')}
+- blog: 가장 가까운 블로그 주제 하나. 후보: ${BLOG_TOPICS.join(', ')}
+다른 설명 없이 JSON으로만 답해: {"shopping":"...","blog":"..."}`);
+  return {
+    shopping: json.shopping in SHOPPING || json.shopping === PET ? json.shopping : '',
+    blog: BLOG_TOPICS.includes(json.blog) ? json.blog : '',
+  };
+}
+
+// ---- 데이터랩 ----
+// 데이터랩 페이지 안에서 요청해야 받아 준다
+const ask = (page, url, form) => page.evaluate(async ([u, f]) => {
+  const res = await fetch(u, {
+    method: f ? 'POST' : 'GET',
+    headers: { 'X-Requested-With': 'XMLHttpRequest', ...(f ? { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' } : {}) },
+    body: f ? new URLSearchParams(f).toString() : undefined,
+  });
+  if (!res.ok) throw new Error(`데이터랩 응답 ${res.status}`);
+  return res.json();
+}, [url, form || null]);
+
+async function shoppingRank(page, name) {
+  await page.goto(`${DATALAB}/shoppingInsight/sCategory.naver`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  let cid = SHOPPING[name];
+  if (name === PET) {
+    const tree = await ask(page, `/shoppingInsight/getCategory.naver?cid=${SHOPPING['생활/건강']}`);
+    cid = (tree.childList || []).find((c) => c.name === PET)?.cid;
+  }
+  if (!cid) throw new Error('쇼핑 분야를 찾지 못했어요');
+  const json = await ask(page, '/shoppingInsight/getCategoryKeywordRank.naver', {
+    cid: String(cid), timeUnit: 'date', startDate: kstDay(8), endDate: kstDay(1), age: '', gender: '', device: '', page: '1', count: '20',
+  });
+  const words = (json.ranks || []).map((r) => r.keyword).filter(Boolean);
+  if (!words.length) throw new Error('인기검색어가 비어 있어요');
+  return words;
+}
+
+// 최근 7일 평균을 그 전 7일과 비교한다 (요일 차이가 섞이지 않게 7일씩)
+export function weeklyChange(data) {
+  const values = (data || []).map((d) => Number(d.value ?? d.ratio) || 0);
+  if (values.length < 14) return null;
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+  const before = sum(values.slice(-14, -7));
+  return before ? Math.round((sum(values.slice(-7)) / before - 1) * 100) : null;
+}
+
+async function searchTrend(page, keywords) {
+  await page.goto(`${DATALAB}/keyword/trendSearch.naver`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  const compact = (d) => d.replace(/-/g, '');
+  const { hashKey } = await ask(page, '/qcHash.naver', {
+    queryGroups: keywords.map((k) => `${k}__SZLIG__${k}`).join('__OUML__'),
+    startDate: compact(kstDay(31)), endDate: compact(kstDay(1)), timeUnit: 'date', gender: '', age: '', device: '',
+  });
+  if (!hashKey) throw new Error('검색어 추이를 받지 못했어요');
+  await page.goto(`${DATALAB}/keyword/trendResult.naver?hashKey=${encodeURIComponent(hashKey)}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  const groups = JSON.parse(await page.locator('#graph_data').first().textContent({ timeout: 10000 }));
+  return groups.map((g) => ({ keyword: g.title, change: weeklyChange(g.data) })).filter((g) => g.keyword && g.change !== null);
+}
+
+// ---- 크리에이터 어드바이저 ----
+// 응답 모양이 바뀌어도 읽히게, "주제 이름 + 검색어 목록"처럼 생긴 부분을 찾아낸다
+export function findTrendGroups(json) {
+  const out = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    const category = node.category ?? node.categoryName;
+    for (const value of Object.values(node)) {
+      if (typeof category === 'string' && Array.isArray(value) && typeof value[0]?.query === 'string') {
+        out.push({
+          category,
+          items: value.filter((v) => v?.query).slice(0, 20).map((v) => ({ keyword: String(v.query), up: Number(v.rankChange) > 0 ? Number(v.rankChange) : 0 })),
+        });
+      } else walk(value);
+    }
+  };
+  walk(json);
+  return out;
+}
+
+async function advisorTrends(ctx, topic) {
+  if (!(await hasSessionCookies(ctx))) throw new Error('네이버 로그인이 필요해요');
+  const page = await ctx.newPage();
+  const groups = new Map();
+  const add = (json) => findTrendGroups(json).forEach((g) => groups.has(g.category) || groups.set(g.category, g));
+  let categoryUrl = '';
+  const reading = [];
+  page.on('response', (res) => {
+    const url = new URL(res.url());
+    if (url.origin !== ADVISOR || !/trend/i.test(url.pathname) || !/json/.test(res.headers()['content-type'] || '')) return;
+    if (url.searchParams.has('categories')) categoryUrl ||= url.href;
+    reading.push(res.json().then(add).catch(() => {}));
+  });
+  try {
+    const blogIdIn = () => page.url().match(/naver_blog\/([\w-]+)/)?.[1];
+    await page.goto(ADVISOR, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForURL(/naver_blog\/[\w-]+/, { timeout: 8000 }).catch(() => {});
+    let blogId = blogIdIn();
+    if (!blogId) {
+      await page.goto('https://blog.naver.com/MyBlog.naver', { waitUntil: 'domcontentloaded', timeout: 30000 });
+      blogId = page.url().match(/^https:\/\/blog\.naver\.com\/([\w-]+)\/?(?:\?|$)/)?.[1];
+    }
+    if (!blogId) throw new Error('내 블로그 주소를 찾지 못했어요');
+    await page.goto(`${ADVISOR}/naver_blog/${blogId}/trends`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    for (let i = 0; i < 24 && !groups.size; i++) await page.waitForTimeout(500);
+    await Promise.all(reading);
+    // 화면에는 내가 설정한 주제만 나오므로, 글 주제가 없으면 같은 주소로 그 주제만 더 물어본다
+    if (topic && !groups.has(topic) && categoryUrl) {
+      const url = new URL(categoryUrl);
+      url.searchParams.set('categories', topic);
+      add(await page.evaluate((u) => fetch(u, { credentials: 'include' }).then((r) => r.json()), url.href).catch(() => null));
+    }
+  } finally {
+    await page.close().catch(() => {});
+  }
+  if (!groups.size) throw new Error('트렌드 탭을 읽지 못했어요');
+  return topic && groups.has(topic) ? [groups.get(topic)] : [...groups.values()].slice(0, 4);
+}
+
+// 돌려주는 것: { shopping, search, advisor, status: [{ name, ok, note }] }
+export async function collectTrends(post, keywords, log) {
+  const out = { shopping: null, search: [], advisor: [], status: [] };
+  const step = async (name, fn) => {
+    try {
+      const note = await fn();
+      out.status.push({ name, ok: true, note });
+      log(`✅ ${name}: ${note}`);
+    } catch (err) {
+      // 영어로 된 기술 오류는 화면에 쉬운 말로 보여 주고, 원문은 터미널에 남긴다
+      const raw = String(err.message).split('\n')[0];
+      if (!/^[가-힣]/.test(raw)) console.error(`[trends] ${name}: ${raw}`);
+      const note = /^[가-힣]/.test(raw) ? raw : '네이버에서 읽지 못했어요 (접속 문제이거나 화면이 바뀐 것 같아요)';
+      out.status.push({ name, ok: false, note });
+      log(`⚠️ ${name} 건너뜀: ${note}`);
+    }
+  };
+  log('지금 뜨는 검색어 점검 중 (데이터랩 · 크리에이터 어드바이저)...');
+  const topic = await pickTopic(post).catch(() => ({ shopping: '', blog: '' }));
+
+  let browser;
+  try {
+    const { chromium } = await playwright();
+    browser = await chromium.launch({ headless: true, ...launchExtras() });
+    const page = await (await browser.newContext({ locale: 'ko-KR', timezoneId: 'Asia/Seoul' })).newPage();
+    const words = [...new Set([post.interest, ...keywords.autocomplete, ...keywords.related].filter((k) => k.length <= 30))].slice(0, 5);
+    await step('데이터랩 검색어 추이', async () => {
+      out.search = await searchTrend(page, words);
+      if (!out.search.length) throw new Error('검색량이 적어 추이가 없어요');
+      return out.search.map((s) => `${s.keyword} ${s.change > 0 ? '+' : ''}${s.change}%`).join(', ');
+    });
+    if (topic.shopping) {
+      await step('데이터랩 쇼핑 인기검색어', async () => {
+        out.shopping = { category: topic.shopping, keywords: await shoppingRank(page, topic.shopping) };
+        return `${topic.shopping} ${out.shopping.keywords.length}개`;
+      });
+    }
+  } catch (err) {
+    log(`데이터랩 점검을 건너뛰었어요: ${err.message}`);
+    out.status.push({ name: '데이터랩', ok: false, note: '브라우저를 열지 못했어요' });
+  } finally {
+    await browser?.close().catch(() => {});
+  }
+
+  const found = keywords.autocomplete.length + keywords.related.length;
+  out.status.push({ name: '자동완성·연관검색어', ok: found > 0, note: `자동완성 ${keywords.autocomplete.length}개, 연관 ${keywords.related.length}개` });
+
+  await step('크리에이터 어드바이저 트렌드', async () => {
+    out.advisor = await withNaverBrowser('트렌드 점검', (ctx) => advisorTrends(ctx, topic.blog));
+    return out.advisor.map((g) => `${g.category} ${g.items.length}개`).join(', ');
+  });
+  return out;
+}

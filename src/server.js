@@ -12,6 +12,7 @@ import { startJob, getJob, runningJobFor, anyJobRunning } from './jobs.js';
 import { checkUpdate, applyUpdate, RESTART_CODE } from './update.js';
 import * as browser from './browser.js';
 import { collectSources } from './research.js';
+import { collectTrends } from './trends.js';
 import { suggestTopics, writeArticle, findPlaceInfo } from './writer.js';
 import { publishToNaver } from './publisher.js';
 import { applyImageEdits, editsFromReview } from './imageEdit.js';
@@ -284,6 +285,7 @@ app.post('/api/posts/:id/research', wrap(async (req, res) => {
   const post = requirePost(req.params.id);
   const job = startPostJob(post, 'research', async (log) => {
     const { sources, keywords } = await collectSources(post.interest, log);
+    keywords.trends = await collectTrends(post, keywords, log);
     if (settings.searchAdReady()) {
       try {
         log('검색광고 API로 키워드 월간 검색량 조회 중...');

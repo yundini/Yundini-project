@@ -44,7 +44,7 @@ export async function withNaverBrowser(label, fn) {
   }
 }
 
-async function hasSessionCookies(ctx) {
+export async function hasSessionCookies(ctx) {
   const cookies = await ctx.cookies('https://www.naver.com');
   const names = new Set(cookies.map((c) => c.name));
   return names.has('NID_AUT') && names.has('NID_SES');

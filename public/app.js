@@ -394,6 +394,21 @@ function savedVolume(post, keyword) {
 }
 const volBadge = (v) => (v && v.total != null ? ` <span class="vol-badge">월 ${fmtCount(v.total)}</span>` : '');
 
+// 데이터랩·연관검색어·크리에이터 어드바이저 점검 결과
+function renderTrends(t) {
+  if (!t) return '';
+  const chips = (words) => words.map((w) => `<span class="kw">${esc(w)}</span>`).join(' ');
+  return `
+    <div class="card seo" style="margin-top:0">
+      <h2>📈 지금 뜨는 검색어 점검</h2>
+      <ul class="checks">${t.status.map((s) => `<li>${s.ok ? '✅' : '⚠️'} ${esc(s.name)} <span class="hint">${esc(s.note)}</span></li>`).join('')}</ul>
+      ${t.shopping || t.advisor.length ? `<details><summary>인기 검색어 보기</summary>
+        ${t.shopping ? `<p class="vol-title">데이터랩 쇼핑 · ${esc(t.shopping.category)}</p>${chips(t.shopping.keywords)}` : ''}
+        ${t.advisor.map((g) => `<p class="vol-title">크리에이터 어드바이저 · ${esc(g.category)}</p>${chips(g.items.map((i) => i.keyword + (i.up ? ` ▲${i.up}` : '')))}`).join('')}
+      </details>` : ''}
+    </div>`;
+}
+
 // ---------------- 작업 폴링 ----------------
 async function watchJob(jobId, $log) {
   for (;;) {
@@ -717,6 +732,8 @@ async function renderPost(id, jobFromUrl) {
         <ul class="sources">${post.sources.map((s) => `<li>[${s.type === 'news' ? '뉴스' : '블로그'}] <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a></li>`).join('')}</ul>
       </details>
     </div>` : ''}
+
+    ${renderTrends(post.keywords?.trends)}
 
     <div class="card">
       <h2>1. 글감 고르기</h2>

@@ -22,6 +22,15 @@ function keywordSection(post) {
     lines.push(`네이버 월간 검색량 (검색광고 API 실측):\n${rows.join('\n')}\n` +
       '→ 검색량이 너무 적은(월 100회 미만) 말은 메인 키워드로 피하고, 경쟁이 "높음"인 아주 큰 키워드보다는 검색량이 적당하면서 구체적인 키워드를 메인으로 골라줘.');
   }
+  const { search = [], shopping, advisor = [] } = post.keywords?.trends || {};
+  const trends = [];
+  if (search.length) trends.push(`데이터랩 검색 추이 (최근 7일, 그 전 7일과 비교): ${search.map((s) => `${s.keyword} ${s.change > 0 ? '+' : ''}${s.change}%`).join(', ')}`);
+  if (shopping) trends.push(`데이터랩 쇼핑 인기검색어 (${shopping.category}): ${shopping.keywords.join(', ')}`);
+  for (const g of advisor) trends.push(`크리에이터 어드바이저 검색 유입 트렌드 (${g.category}): ${g.items.map((i) => i.keyword + (i.up ? `(▲${i.up})` : '')).join(', ')}`);
+  if (trends.length) {
+    lines.push(`지금 뜨는 검색어:\n${trends.join('\n')}\n` +
+      '→ 이 글의 제품·장소·경험과 **실제로 관련 있는 것만** 키워드와 해시태그에 활용해. 검색량이 비슷하면 오르는 말을 골라. 인기 있어도 글과 무관한 말은 절대 넣지 마.');
+  }
   if (blogTitles.length) lines.push(`검색 상위 블로그 글 제목:\n${blogTitles.join('\n')}`);
   return lines.length
     ? lines.join('\n')
