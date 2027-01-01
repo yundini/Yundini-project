@@ -65,10 +65,20 @@ ${post.sources.length ? sourceDigest(post.sources, 700) : '(수집된 자료 없
 - 위 실제 검색어 중 글감과 맞는 것을 우선 활용해.
 - 단, 메모에 체험단·협찬 가이드로 정해진 제목 키워드·본문 키워드가 있으면 그걸 keyword/subKeywords로 그대로 써.
 
+마지막으로 글감 중 **가장 추천하는 하나**를 골라줘 (pick):
+- index: topics에서 몇 번째인지 (0부터)
+- reason: 왜 이 글감인지 검색을 잘 모르는 사람도 바로 알 수 있는 쉬운 말 한 문장, 50자 안쪽, 해요체. "롱테일", "유입" 같은 어려운 말은 쓰지 마
+- 고르는 순서: ① 메모·사진의 실제 경험과 잘 맞는지 ② 메인 키워드 검색량이 너무 적지 않은지 ③ 최근 검색이 늘고 있는지. 검색량이 커도 경험과 안 맞으면 고르지 마
+
 다른 설명 없이 아래 JSON 형식으로만 답해:
-{"topics":[{"title":"글 제목 후보(메인 키워드를 앞쪽에)","keyword":"메인 키워드","subKeywords":["세부 키워드"],"angle":"어떤 관점/내용으로 쓸지 한두 문장","why":"왜 지금 이 글감이 좋은지(검색 수요 포함)","sourceIds":["n1","b2"]}]}`;
+{"pick":{"index":0,"reason":"..."},"topics":[{"title":"글 제목 후보(메인 키워드를 앞쪽에)","keyword":"메인 키워드","subKeywords":["세부 키워드"],"angle":"어떤 관점/내용으로 쓸지 한두 문장","why":"왜 지금 이 글감이 좋은지(검색 수요 포함)","sourceIds":["n1","b2"]}]}`;
   const json = await askClaudeJson(prompt);
   if (!Array.isArray(json.topics) || !json.topics.length) throw new Error('AI가 글감을 추천하지 못했어요.');
+  const best = json.topics[Number(json.pick?.index)];
+  if (best && json.pick.index != null) {
+    best.recommended = true;
+    best.recommendReason = String(json.pick.reason || '').trim();
+  }
   return json.topics;
 }
 

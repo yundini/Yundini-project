@@ -392,7 +392,13 @@ function savedVolume(post, keyword) {
   const key = String(keyword || '').replace(/\s+/g, '').toUpperCase();
   return (post.keywords?.volumes || []).find((v) => String(v.keyword).replace(/\s+/g, '').toUpperCase() === key);
 }
-const volBadge = (v) => (v && v.total != null ? ` <span class="vol-badge">월 ${fmtCount(v.total)}</span>` : '');
+// 숫자를 볼 줄 몰라도 알 수 있게 쉬운 말을 붙인다 (100회는 글쓰기 지시문의 기준과 같다)
+const volLevel = (n) => (n < 100 ? ['low', '적어요'] : n < 10000 ? ['good', '적당해요'] : ['big', '많지만 경쟁도 커요']);
+const volBadge = (v) => {
+  if (!v || v.total == null) return '';
+  const [level, word] = volLevel(v.total);
+  return ` <span class="vol-badge ${level}">월 ${fmtCount(v.total)} · ${word}</span>`;
+};
 
 // 데이터랩·연관검색어·크리에이터 어드바이저 점검 결과
 function renderTrends(t) {
@@ -738,8 +744,10 @@ async function renderPost(id, jobFromUrl) {
 
     <div class="card">
       <h2>1. 글감 고르기</h2>
+      ${post.topics.length ? `<p class="hint">고르기 어려우면 ⭐ 추천을 누르세요. "월 ○○"은 한 달 동안 네이버에서 검색된 횟수예요. 숫자가 없으면 확인하지 못한 말이에요.</p>` : ''}
       ${post.topics.length ? post.topics.map((t, i) => `
-        <button class="topic" data-topic="${i}">
+        <button class="topic ${t.recommended ? 'best' : ''}" data-topic="${i}">
+          ${t.recommended ? `<span class="best-line"><b>⭐ 추천</b> ${esc(t.recommendReason || '')}</span>` : ''}
           <strong>${post.topic?.title === t.title ? '✅ ' : ''}${esc(t.title)}</strong>
           ${t.keyword ? `<span>🔎 <b>${esc(t.keyword)}</b>${volBadge(savedVolume(post, t.keyword))}${t.subKeywords?.length ? ` · ${t.subKeywords.map((k) => esc(k) + volBadge(savedVolume(post, k))).join(' · ')}` : ''}</span>` : ''}
           <span>${esc(t.angle)}</span><span>💡 ${esc(t.why || '')}</span>

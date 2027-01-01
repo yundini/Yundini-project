@@ -169,3 +169,8 @@ dialog code { font-size: 13px; }
 .card-edit { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
 .card-edit summary { cursor: pointer; font-weight: 600; }
 .card-edit select { flex: 1; min-width: 0; padding: 10px; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+
+.topic.best { border: 2px solid var(--accent); }
+.topic .best-line { color: var(--accent); font-size: 15px; margin-bottom: 6px; }
+.vol-badge.low { background: rgba(128, 128, 128, .18); color: var(--muted); }
+.vol-badge.big { background: rgba(230, 140, 30, .18); color: #d9822b; }
