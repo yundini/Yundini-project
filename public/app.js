@@ -406,6 +406,7 @@ function renderTrends(t) {
         ${t.shopping ? `<p class="vol-title">데이터랩 쇼핑 · ${esc(t.shopping.category)}</p>${chips(t.shopping.keywords)}` : ''}
         ${t.advisor.map((g) => `<p class="vol-title">크리에이터 어드바이저 · ${esc(g.category)}</p>${chips(g.items.map((i) => i.keyword + (i.up ? ` ▲${i.up}` : '')))}`).join('')}
       </details>` : ''}
+      <div class="row"><span class="hint">글감은 그대로 두고 검색어만 다시 확인해요.</span><span class="spacer"></span><button id="trendsBtn">검색어만 다시 점검</button></div>
     </div>`;
 }
 
@@ -836,6 +837,8 @@ async function renderPost(id, jobFromUrl) {
     renderPost(id);
   };
 
+  const $trends = document.getElementById('trendsBtn');
+  if ($trends) $trends.onclick = () => runJob(api(`/api/posts/${id}/trends`, { method: 'POST' }));
   document.getElementById('researchBtn').onclick = () => runJob(api(`/api/posts/${id}/research`, { method: 'POST' }));
   document.querySelectorAll('[data-topic]').forEach((b) => {
     b.onclick = () => runJob(api(`/api/posts/${id}/write`, { method: 'POST', body: { topicIndex: Number(b.dataset.topic) } }));

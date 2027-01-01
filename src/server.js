@@ -311,6 +311,18 @@ app.post('/api/posts/:id/research', wrap(async (req, res) => {
   res.json({ jobId: job.id });
 }));
 
+// 글감은 그대로 두고 "지금 뜨는 검색어"만 다시 점검한다
+app.post('/api/posts/:id/trends', wrap(async (req, res) => {
+  const post = requirePost(req.params.id);
+  if (!post.keywords) throw new Error('글감 찾기를 먼저 해 주세요.');
+  const job = startPostJob(post, 'trends', async (log) => {
+    const trends = await collectTrends(post, post.keywords, log);
+    store.updatePost(post.id, { keywords: { ...store.getPost(post.id).keywords, trends } });
+    log('검색어 점검 완료');
+  });
+  res.json({ jobId: job.id });
+}));
+
 app.post('/api/posts/:id/write', wrap(async (req, res) => {
   const post = requirePost(req.params.id);
   const { topicIndex, customTopic, feedback } = req.body || {};

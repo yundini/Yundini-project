@@ -114,42 +114,79 @@ export function findTrendGroups(json) {
   return out;
 }
 
+// 주제 이름 없이 검색어 목록만 온 응답에서 첫 목록을 찾는다
+function findQueryList(node) {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node) && typeof node[0]?.query === 'string') return node;
+  for (const v of Object.values(node)) {
+    const hit = findQueryList(v);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 async function advisorTrends(ctx, topic) {
   if (!(await hasSessionCookies(ctx))) throw new Error('네이버 로그인이 필요해요');
   const page = await ctx.newPage();
   const groups = new Map();
+  const seen = []; // 실패했을 때 원인을 알 수 있게 받은 응답의 경로와 번호만 남긴다
   const add = (json) => findTrendGroups(json).forEach((g) => groups.has(g.category) || groups.set(g.category, g));
-  let categoryUrl = '';
   const reading = [];
   page.on('response', (res) => {
     const url = new URL(res.url());
-    if (url.origin !== ADVISOR || !/trend/i.test(url.pathname) || !/json/.test(res.headers()['content-type'] || '')) return;
-    if (url.searchParams.has('categories')) categoryUrl ||= url.href;
-    reading.push(res.json().then(add).catch(() => {}));
+    if (url.origin !== ADVISOR || !url.pathname.startsWith('/api/')) return;
+    seen.push(`${url.pathname.replace(/^\/api\//, '')} ${res.status()}`);
+    if (/trend/i.test(url.pathname) && res.ok()) reading.push(res.json().then(add).catch(() => {}));
   });
-  try {
-    const blogIdIn = () => page.url().match(/naver_blog\/([\w-]+)/)?.[1];
-    await page.goto(ADVISOR, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await page.waitForURL(/naver_blog\/[\w-]+/, { timeout: 8000 }).catch(() => {});
-    let blogId = blogIdIn();
-    if (!blogId) {
-      await page.goto('https://blog.naver.com/MyBlog.naver', { waitUntil: 'domcontentloaded', timeout: 30000 });
-      blogId = page.url().match(/^https:\/\/blog\.naver\.com\/([\w-]+)\/?(?:\?|$)/)?.[1];
-    }
-    if (!blogId) throw new Error('내 블로그 주소를 찾지 못했어요');
-    await page.goto(`${ADVISOR}/naver_blog/${blogId}/trends`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    for (let i = 0; i < 24 && !groups.size; i++) await page.waitForTimeout(500);
+  const open = (url) => page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  const onLoginPage = () => page.url().startsWith('https://nid.naver.com');
+  const waitForGroups = async () => {
+    for (let i = 0; i < 16 && !groups.size; i++) await page.waitForTimeout(500);
     await Promise.all(reading);
-    // 화면에는 내가 설정한 주제만 나오므로, 글 주제가 없으면 같은 주소로 그 주제만 더 물어본다
-    if (topic && !groups.has(topic) && categoryUrl) {
-      const url = new URL(categoryUrl);
-      url.searchParams.set('categories', topic);
-      add(await page.evaluate((u) => fetch(u, { credentials: 'include' }).then((r) => r.json()), url.href).catch(() => null));
+  };
+  try {
+    await open(ADVISOR);
+    await page.waitForTimeout(3000); // 첫 화면이 내 블로그 화면으로 넘어갈 시간
+    if (onLoginPage()) throw new Error('네이버가 다시 로그인하라고 해요');
+
+    // 길 1: 트렌드 탭이 쓰는 주소에 글 주제로 직접 물어본다 (어제 자료가 아직 없으면 그제)
+    const category = topic || '상품리뷰';
+    for (const daysAgo of [1, 2]) {
+      if (groups.has(category) || !page.url().startsWith(ADVISOR)) break;
+      const qs = new URLSearchParams({
+        categories: category, contentType: 'text', date: kstDay(daysAgo), hasRankChange: 'true', interval: 'day', limit: '20', service: 'naver_blog',
+      });
+      const json = await page.evaluate((u) => fetch(u, { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)).catch(() => null), `/api/v6/trend/category?${qs}`);
+      add(json);
+      const list = groups.size ? null : findQueryList(json);
+      if (list) add({ category, list });
+    }
+
+    // 길 2: 화면의 "트렌드" 메뉴를 누른다
+    if (!groups.size) {
+      await page.getByText('트렌드', { exact: true }).first().click({ timeout: 4000 }).then(waitForGroups).catch(() => {});
+    }
+
+    // 길 3: 내 블로그 주소로 트렌드 탭을 바로 연다
+    if (!groups.size) {
+      let blogId = page.url().match(/naver_blog\/([\w-]+)/)?.[1];
+      if (!blogId) {
+        await open('https://blog.naver.com/MyBlog.naver');
+        blogId = page.url().match(/^https:\/\/blog\.naver\.com\/([\w-]+)\/?(?:\?|$)/)?.[1];
+      }
+      if (blogId) {
+        await open(`${ADVISOR}/naver_blog/${blogId}/trends`);
+        await waitForGroups();
+      }
+    }
+    if (!groups.size) {
+      if (onLoginPage()) throw new Error('네이버가 다시 로그인하라고 해요');
+      const at = new URL(page.url());
+      throw new Error(`트렌드를 읽지 못했어요 (화면: ${at.host}${at.pathname} / 응답: ${[...new Set(seen)].slice(-6).join(', ') || '없음'})`);
     }
   } finally {
     await page.close().catch(() => {});
   }
-  if (!groups.size) throw new Error('트렌드 탭을 읽지 못했어요');
   return topic && groups.has(topic) ? [groups.get(topic)] : [...groups.values()].slice(0, 4);
 }
 
