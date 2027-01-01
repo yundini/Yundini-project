@@ -178,12 +178,18 @@ export async function collectSources(interest, log) {
   const keywords = { autocomplete: [], related: [] };
 
   try {
-    for (const query of searchQueries(interest)) {
-      if (sources.length >= ENOUGH_SOURCES) break;
+    // 검색 키워드는 자료가 충분해도 나눈 말마다 모두 찾는다 (이어 쓴 말 전체로는 자동완성이 나오지 않는다)
+    const words = interestKeywords(interest);
+    for (const query of words) {
       log(`"${query}" 관련 검색 키워드 찾는 중...`);
       const k = await collectKeywords(page, query, log);
-      keywords.autocomplete = cleanKeywords([...keywords.autocomplete, ...k.autocomplete], interest).slice(0, 10);
-      keywords.related = cleanKeywords([...keywords.related, ...k.related], interest).slice(0, 15);
+      keywords.autocomplete.push(...k.autocomplete.slice(0, Math.ceil(10 / words.length)));
+      keywords.related.push(...k.related.slice(0, Math.ceil(15 / words.length)));
+    }
+    keywords.autocomplete = cleanKeywords(keywords.autocomplete, interest);
+    keywords.related = cleanKeywords(keywords.related, interest);
+    for (const query of searchQueries(interest)) {
+      if (sources.length >= ENOUGH_SOURCES) break;
       await collectFor(page, query, sources, log);
     }
   } finally {
